@@ -151,8 +151,15 @@ const backgroundJs = r'''
         if (Date.now() - lastUser < 1500) userPaused = true;
       });
       v.addEventListener('play', function () {
-        if (Date.now() - lastUser < 1500) hold = false; // người dùng bấm Play trên video
-        else if (hold && !document.querySelector('.ad-showing')) { v.pause(); return; }
+        // Mở bài không tự phát: dừng đúng MỘT lần lúc YouTube tự phát, sau đó coi như người
+        // dùng đã bấm dừng (không giành giật phát/dừng với YouTube → không giật tiếng).
+        if (hold && Date.now() - lastUser >= 1500 && !document.querySelector('.ad-showing')) {
+          hold = false;
+          userPaused = true;
+          v.pause();
+          return;
+        }
+        hold = false;
         userPaused = false;
       });
     }
@@ -163,8 +170,10 @@ const backgroundJs = r'''
       var ub = document.querySelector('.ytp-unmute, .ytmVideoInfoUnmuteButton, button[aria-label*="nmute"], button[aria-label*="Bật tiếng"]');
       if (ub) ub.click();
     }
-    if (hold && !ad) {
-      if (!v.paused) v.pause();
+    if (hold && !ad && !v.paused) {
+      hold = false;
+      userPaused = true;
+      v.pause();
     } else if (v.paused && !v.ended && !userPaused && !ad && v.readyState > 1) {
       var p = v.play();
       if (p && p.catch) p.catch(function () {});
@@ -230,7 +239,6 @@ const fillPlayerJs = r'''
   var last = '';
   setInterval(function () {
     add();
-    lockQuality();
     var size = innerWidth + 'x' + innerHeight;
     if (size !== last) { last = size; window.dispatchEvent(new Event('resize')); }
   }, 1000);

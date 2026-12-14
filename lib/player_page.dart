@@ -332,7 +332,7 @@ class _PlayerPageState extends State<PlayerPage> {
             seek: _seek,
             onKey: _remoteKey,
             start: _startAt,
-            eq: _eq,
+            eq: Eq.flat, // HD: không chỉnh âm — Web Audio làm giật tiếng trên TV / máy yếu
             autoplay: _autoPlay,
           )
         : NativePlayer(
@@ -398,6 +398,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 label: const Text('Bài tiếp'),
                 onPressed: _related.isEmpty && (widget.queue?.isEmpty ?? true) ? null : _playNext,
               ),
+              if (_mode == PlayMode.native)
               FilterChip(
                 avatar: const Icon(Icons.equalizer, size: 18),
                 label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]}' : 'Tự chỉnh âm: tắt'),
@@ -669,7 +670,6 @@ class _WebPlayerState extends State<WebPlayer> {
           UserScript(source: adBlockJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
           UserScript(source: backgroundJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
           UserScript(source: fillPlayerJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
-          UserScript(source: eqJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
         ]),
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
