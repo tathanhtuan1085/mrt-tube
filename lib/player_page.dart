@@ -53,6 +53,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// Toàn màn hình: tự bật sau vài giây không thao tác; Back / phím remote / nút thu nhỏ để thoát.
   bool _full = false;
+  bool _immersive = false;
 
   /// Mở bài thì không tự phát: chờ người dùng bấm Play trên video.
   bool _autoPlay = false;
@@ -311,6 +312,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _ctrlHide?.cancel();
     HardwareKeyboard.instance.removeHandler(_onKey);
     if (_full) SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent));
+    if (_immersive) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (BgAudio.onNext == _playNext) BgAudio.onNext = null;
     _resolver.close();
     _search.close();
@@ -324,6 +326,13 @@ class _PlayerPageState extends State<PlayerPage> {
     final wide = size.width >= 900;
     // Đo trước SafeArea: điện thoại có thanh trạng thái (giờ), TV / máy tính thì không.
     final hasStatusBar = MediaQuery.of(context).padding.top > 0;
+    // Điện thoại quay ngang → video tự toàn màn hình (ẩn thanh trạng thái); quay dọc lại → bình thường.
+    final autoFull = size.width > size.height && size.shortestSide < 600;
+    final full = _full || autoFull;
+    if (autoFull != _immersive) {
+      _immersive = autoFull;
+      SystemChrome.setEnabledSystemUIMode(autoFull ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+    }
 
     final player = _mode == PlayMode.hd
         ? WebPlayer(
@@ -336,7 +345,7 @@ class _PlayerPageState extends State<PlayerPage> {
             seek: _seek,
             onKey: _remoteKey,
             start: _startAt,
-            eq: Eq.flat, // HD: không chỉnh âm — Web Audio làm giật tiếng trên TV / máy yếu
+            eq: _eq,
             autoplay: _autoPlay,
             box: _box,
           )
@@ -403,7 +412,6 @@ class _PlayerPageState extends State<PlayerPage> {
                 label: const Text('Bài tiếp'),
                 onPressed: _related.isEmpty && (widget.queue?.isEmpty ?? true) ? null : _playNext,
               ),
-              if (_mode == PlayMode.native)
               FilterChip(
                 avatar: const Icon(Icons.equalizer, size: 18),
                 label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]}' : 'Tự chỉnh âm: tắt'),
@@ -459,7 +467,7 @@ class _PlayerPageState extends State<PlayerPage> {
         // danh sách / nút nằm đè phần dưới.
         // (Đã thử: thu nhỏ trang + báo "cầm dọc" vẫn khựng → trang phải to bằng cả vùng app.)
         final hdFull = _mode == PlayMode.hd;
-        final nb = _full || !hdFull ? null : Size(pw, phNormal);
+        final nb = full || !hdFull ? null : Size(pw, phNormal);
         if (nb != _box) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _box = nb); });
         final bg = Theme.of(context).scaffoldBackgroundColor;
         Widget paper(Widget c) => hdFull ? ColoredBox(color: bg, child: c) : c;
@@ -494,25 +502,25 @@ class _PlayerPageState extends State<PlayerPage> {
           children: [
             if (!hdFull)
               Positioned.fill(
-                child: Offstage(offstage: _full, child: ExcludeFocus(excluding: _full, child: normal)),
+                child: Offstage(offstage: full, child: ExcludeFocus(excluding: full, child: normal)),
               ),
             Positioned(
               left: 0,
               top: 0,
-              width: _full || hdFull ? w : pw,
-              height: _full || hdFull ? h : phNormal,
+              width: full || hdFull ? w : pw,
+              height: full || hdFull ? h : phNormal,
               child: ColoredBox(color: Colors.black, child: player),
             ),
             if (hdFull)
               Positioned.fill(
-                child: Offstage(offstage: _full, child: ExcludeFocus(excluding: _full, child: normal)),
+                child: Offstage(offstage: full, child: ExcludeFocus(excluding: full, child: normal)),
               ),
             // Thanh tua (chế độ HD; chế độ Gốc đã có thanh tua riêng).
             if (_mode == PlayMode.hd)
               Positioned(
                 left: 0,
-                width: _full ? w : pw,
-                top: (_full ? h : phNormal) - 56,
+                width: full ? w : pw,
+                top: (full ? h : phNormal) - 56,
                 height: 56,
                 child: IgnorePointer(
                   ignoring: !_ctrl,
@@ -520,14 +528,14 @@ class _PlayerPageState extends State<PlayerPage> {
                     opacity: _ctrl ? 1 : 0,
                     duration: const Duration(milliseconds: 300),
                     child: ExcludeFocus(
-                      excluding: _full,
+                      excluding: full,
                       child: _SeekBar(ctl: _seek, onSeekBy: _seekBy, onTouch: _showCtrl, onToggle: _togglePlay),
                     ),
                   ),
                 ),
               ),
             // TV / máy tính không có thanh trạng thái → tự hiện giờ, ngày khi toàn màn hình.
-            if (_full && !hasStatusBar)
+            if (full && !hasStatusBar)
               const Positioned(left: 12, top: 10, child: IgnorePointer(child: _Clock())),
           ],
         );
@@ -543,8 +551,8 @@ class _PlayerPageState extends State<PlayerPage> {
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) => _poke(),
         child: Scaffold(
-          backgroundColor: _full ? Colors.black : null,
-          appBar: _full
+          backgroundColor: full ? Colors.black : null,
+          appBar: full
               ? null
               : AppBar(
                   title: Text(
@@ -584,7 +592,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   ],
                 ),
           body: SafeArea(child: body),
-          floatingActionButton: Voice.supported && !_full
+          floatingActionButton: Voice.supported && !full
               ? FloatingActionButton.large(
                   tooltip: 'Nói để tìm',
                   backgroundColor: Colors.red,
@@ -719,6 +727,7 @@ class _WebPlayerState extends State<WebPlayer> {
           UserScript(source: adBlockJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
           UserScript(source: backgroundJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
           UserScript(source: fillPlayerJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
+          UserScript(source: eqJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
         ]),
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
@@ -755,10 +764,14 @@ class _WebPlayerState extends State<WebPlayer> {
               _diagTick++;
               if (_diagTick % 10 == 0) {
                 debugPrint('MRT diag frames=${_FrameCount.take()} waiting=${m['wt']} dropped=${m['dr']} '
-                    'pos=${m['pos']} playing=${m['playing']}');
+                    'pos=${m['pos']} playing=${m['playing']} eq=${m['eq']}');
               }
               // Đang chạy quảng cáo (chưa kịp bỏ qua): không tính vào thanh tua / vị trí nghe.
               if (m['ad'] == true) return null;
+              // Gửi lại EQ: trang có thể vừa tải xong hoặc video vừa đổi.
+              if (!'${m['eq'] ?? ''}'.contains('+eq') && widget.eq.any((x) => x != 0)) {
+                c.evaluateJavascript(source: Eq.js(widget.eq));
+              }
               final pos = Duration(milliseconds: (((m['pos'] as num?) ?? 0) * 1000).round());
               final dur = Duration(milliseconds: (((m['dur'] as num?) ?? 0) * 1000).round());
               BgAudio.report(playing: m['playing'] == true, position: pos, duration: dur);
