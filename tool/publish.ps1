@@ -2,7 +2,8 @@
 # Cách dùng:  & C:\dev\adfree_tube\tool\publish.ps1 -Version 1.2.0 -Notes "Sửa lỗi ..."
 param(
   [Parameter(Mandatory = $true)][string]$Version,
-  [string]$Notes = 'Bản cập nhật mới.'
+  [string]$Notes = 'Bản cập nhật mới.',
+  [switch]$BuildOnly  # chỉ ghi phiên bản + build, chưa đưa lên GitHub
 )
 $ErrorActionPreference = 'Stop'
 $root = 'C:\dev\adfree_tube'
@@ -25,8 +26,9 @@ $ErrorActionPreference = 'Continue'
 & "$root\tool\build_release.ps1"
 if ($LASTEXITCODE -ne 0) { 'BUILD_FAILED'; exit 1 }
 Set-Location $root
+if ($BuildOnly) { "BUILD_ONLY_DONE v$Version"; exit 0 }
 
-# 3. Lưu mã lên GitHub.
+# 3. Cần đăng nhập GitHub trong terminal này một lần: gh auth login Lưu mã lên GitHub.
 git add -A
 git commit -m "Phát hành $Version" -m $Notes
 git push origin HEAD
