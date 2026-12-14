@@ -150,6 +150,7 @@ const backgroundJs = r'''
       v.addEventListener('pause', function () {
         if (Date.now() - lastUser < 1500) userPaused = true;
       });
+      v.addEventListener('waiting', function () { window.__mrtWaiting = (window.__mrtWaiting || 0) + 1; });
       v.addEventListener('play', function () {
         // Mở bài không tự phát: dừng đúng MỘT lần lúc YouTube tự phát, sau đó coi như người
         // dùng đã bấm dừng (không giành giật phát/dừng với YouTube → không giật tiếng).
@@ -182,6 +183,8 @@ const backgroundJs = r'''
       window.flutter_inappwebview.callHandler('state', {
         playing: !v.paused, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0,
         ended: !!v.ended && !ad, ad: !!ad,
+        wt: window.__mrtWaiting || 0,
+        dr: (v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : -1),
         eq: window.__mrtEqState ? window.__mrtEqState() : '',
         vid: (location.href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || '',
         title: (document.title || '').replace(/ - YouTube$/, '')
@@ -196,7 +199,7 @@ const backgroundJs = r'''
 const fillPlayerJs = r'''
 (function () {
   var css = '#movie_player,.html5-video-player{position:fixed!important;left:0!important;top:0!important;' +
-    'width:100vw!important;height:100vh!important;max-height:none!important;z-index:2147483000!important;background:#000!important}' +
+    'width:var(--mrtw,100vw)!important;height:var(--mrth,100vh)!important;max-height:none!important;z-index:2147483000!important;background:#000!important}' +
     'html,body{overflow:hidden!important;background:#000!important}' +
     'ytm-mobile-topbar-renderer,#masthead-container,header.mobile-topbar-header,.ghost-header,#header-bar,' +
     '.ytp-fullscreen-button,.fullscreen-icon,button[aria-label*="ull screen"],button[aria-label*="oàn màn hình"]{display:none!important}';
@@ -209,6 +212,14 @@ const fillPlayerJs = r'''
   }
   add();
   document.addEventListener('DOMContentLoaded', add);
+  // Khung trình phát (px) bên trong trang: trang luôn chiếm cả màn hình (YouTube chạy mượt như khi
+  // toàn màn hình), chỉ video hiện ở phần trên; 0 = phủ hết.
+  window.__mrtBox = function (w, h) {
+    var r = document.documentElement.style;
+    if (w > 0 && h > 0) { r.setProperty('--mrtw', w + 'px'); r.setProperty('--mrth', h + 'px'); }
+    else { r.removeProperty('--mrtw'); r.removeProperty('--mrth'); }
+    window.dispatchEvent(new Event('resize'));
+  };
   // Phím remote TV / bàn phím bấm khi trình phát đang giữ focus → báo cho app (thoát toàn màn hình,
   // trả focus về danh sách). Không đụng phím phát/tạm dừng.
   document.addEventListener('keydown', function (e) {

@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:media_kit/media_kit.dart';
@@ -55,6 +56,9 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// Mở bài thì không tự phát: chờ người dùng bấm Play trên video.
   bool _autoPlay = false;
+
+  /// Khung hiện video trong trang YouTube (null = cả màn hình).
+  Size? _box;
   Timer? _idle;
 
   @override
@@ -334,6 +338,7 @@ class _PlayerPageState extends State<PlayerPage> {
             start: _startAt,
             eq: Eq.flat, // HD: không chỉnh âm — Web Audio làm giật tiếng trên TV / máy yếu
             autoplay: _autoPlay,
+            box: _box,
           )
         : NativePlayer(
             key: ValueKey('native${_item.id}'),
@@ -449,6 +454,14 @@ class _PlayerPageState extends State<PlayerPage> {
         final sideW = wide ? (w >= 1300 ? 440.0 : 360.0) : 0.0;
         final pw = w - sideW;
         final phNormal = (pw * 9 / 16).clamp(0.0, h * (wide ? 0.8 : 0.5));
+        // HD: trang YouTube luôn to bằng cả vùng app (thu nhỏ trang làm YouTube tưởng máy xoay
+        // ngang → khởi động lại trình phát liên tục, tiếng khựng). Video chỉ hiện ở khung trên,
+        // danh sách / nút nằm đè phần dưới.
+        final hdFull = _mode == PlayMode.hd;
+        final nb = _full ? null : Size(pw, phNormal);
+        if (nb != _box) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _box = nb); });
+        final bg = Theme.of(context).scaffoldBackgroundColor;
+        Widget paper(Widget c) => hdFull ? ColoredBox(color: bg, child: c) : c;
         final normal = wide
             ? Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -458,13 +471,13 @@ class _PlayerPageState extends State<PlayerPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(height: phNormal),
-                        Expanded(child: SingleChildScrollView(child: info)),
+                        Expanded(child: paper(SingleChildScrollView(child: info))),
                       ],
                     ),
                   ),
                   SizedBox(
                     width: sideW,
-                    child: ListView(padding: const EdgeInsets.only(bottom: 130), children: [relatedHeader(), ...relatedTiles()]),
+                    child: paper(ListView(padding: const EdgeInsets.only(bottom: 130), children: [relatedHeader(), ...relatedTiles()])),
                   ),
                 ],
               )
@@ -472,24 +485,27 @@ class _PlayerPageState extends State<PlayerPage> {
                 children: [
                   SizedBox(height: phNormal),
                   Expanded(
-                    child: ListView(padding: const EdgeInsets.only(bottom: 130), children: [info, relatedHeader(), ...relatedTiles()]),
+                    child: paper(ListView(padding: const EdgeInsets.only(bottom: 130), children: [info, relatedHeader(), ...relatedTiles()])),
                   ),
                 ],
               );
         return Stack(
           children: [
-            Positioned.fill(
-              child: Offstage(offstage: _full, child: ExcludeFocus(excluding: _full, child: normal)),
-            ),
-            // Đổi kích thước một lần, không chạy hiệu ứng: mỗi khung hình đổi cỡ WebView làm
-            // trình phát YouTube tính lại → âm thanh bị giật.
+            if (!hdFull)
+              Positioned.fill(
+                child: Offstage(offstage: _full, child: ExcludeFocus(excluding: _full, child: normal)),
+              ),
             Positioned(
               left: 0,
               top: 0,
-              width: _full ? w : pw,
-              height: _full ? h : phNormal,
+              width: _full || hdFull ? w : pw,
+              height: _full || hdFull ? h : phNormal,
               child: ColoredBox(color: Colors.black, child: player),
             ),
+            if (hdFull)
+              Positioned.fill(
+                child: Offstage(offstage: _full, child: ExcludeFocus(excluding: _full, child: normal)),
+              ),
             // Thanh tua (chế độ HD; chế độ Gốc đã có thanh tua riêng).
             if (_mode == PlayMode.hd)
               Positioned(
@@ -597,8 +613,10 @@ class WebPlayer extends StatefulWidget {
   final Duration? start;
   final List<double> eq;
   final bool autoplay;
+  final Size? box;
   const WebPlayer({
     this.autoplay = true,
+    this.box,
     super.key,
     required this.videoId,
     this.title = '',
@@ -614,7 +632,32 @@ class WebPlayer extends StatefulWidget {
   State<WebPlayer> createState() => _WebPlayerState();
 }
 
+/// Đếm khung hình Flutter vẽ (chẩn đoán giật tiếng).
+class _FrameCount {
+  static int _n = 0;
+  static bool _on = false;
+  static void start() {
+    if (_on) return;
+    _on = true;
+    SchedulerBinding.instance.addTimingsCallback((t) => _n += t.length);
+  }
+  static int take() {
+    final n = _n;
+    _n = 0;
+    return n;
+  }
+}
+
 class _WebPlayerState extends State<WebPlayer> {
+  int _diagTick = 0;
+  Size? _boxSent = const Size(-1, -1);
+
+  void _sendBox() {
+    final b = widget.box;
+    _boxSent = b;
+    _web?.evaluateJavascript(
+        source: 'window.__mrtBox && __mrtBox(${b?.width.round() ?? 0}, ${b?.height.round() ?? 0})');
+  }
   InAppWebViewController? _web;
   bool _endedFired = false;
   late final PlaybackTarget _target = PlaybackTarget(
@@ -627,6 +670,7 @@ class _WebPlayerState extends State<WebPlayer> {
   @override
   void initState() {
     super.initState();
+    _FrameCount.start();
     widget.seek
       ?..seek = _target.seek
       ..play = _target.play
@@ -637,13 +681,13 @@ class _WebPlayerState extends State<WebPlayer> {
   @override
   void didUpdateWidget(WebPlayer old) {
     super.didUpdateWidget(old);
+    if (old.box != widget.box) _sendBox();
     if (old.title != widget.title) {
       BgAudio.attach(_target, id: widget.videoId, title: widget.title, artist: widget.channel);
     }
     if (old.eq.join() != widget.eq.join()) _web?.evaluateJavascript(source: Eq.js(widget.eq));
   }
 
-  String _eqState = '';
 
   @override
   void dispose() {
@@ -701,17 +745,15 @@ class _WebPlayerState extends State<WebPlayer> {
                 widget.onNavigated?.call(vid);
                 return null;
               }
-              final eqs = '${m['eq'] ?? ''}';
-              if (eqs != _eqState) {
-                _eqState = eqs;
-                debugPrint('MRT eq=$eqs');
+              if (_boxSent != widget.box) _sendBox(); // trang vừa tải xong
+              // Chẩn đoán giật: số khung hình app vẽ + số lần video phải chờ tải (mỗi ~10 giây).
+              _diagTick++;
+              if (_diagTick % 10 == 0) {
+                debugPrint('MRT diag frames=${_FrameCount.take()} waiting=${m['wt']} dropped=${m['dr']} '
+                    'pos=${m['pos']} playing=${m['playing']}');
               }
               // Đang chạy quảng cáo (chưa kịp bỏ qua): không tính vào thanh tua / vị trí nghe.
               if (m['ad'] == true) return null;
-              // Gửi lại EQ: trang có thể vừa tải xong hoặc video vừa đổi.
-              if (!eqs.contains('+eq') && widget.eq.any((x) => x != 0)) {
-                c.evaluateJavascript(source: Eq.js(widget.eq));
-              }
               final pos = Duration(milliseconds: (((m['pos'] as num?) ?? 0) * 1000).round());
               final dur = Duration(milliseconds: (((m['dur'] as num?) ?? 0) * 1000).round());
               BgAudio.report(playing: m['playing'] == true, position: pos, duration: dur);
