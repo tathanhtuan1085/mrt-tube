@@ -308,3 +308,29 @@ const eqJs = r'''
   setInterval(tick, 1000);
 })();
 ''';
+
+/// Điện thoại cầm dọc: khung video nhỏ nằm ngang làm YouTube tưởng máy xoay ngang → tự đổi
+/// bố cục / khởi động lại trình phát liên tục (tiếng khựng). Báo cho trang là máy đang cầm dọc.
+const portraitJs = r'''
+(function () {
+  if (window.__mrtPortrait) return;
+  window.__mrtPortrait = true;
+  try {
+    var mm = window.matchMedia.bind(window);
+    window.matchMedia = function (q) {
+      var s = String(q);
+      if (/orientation\s*:\s*landscape/i.test(s)) return mm('(max-width: 0px) and (min-width: 1px)');
+      if (/orientation\s*:\s*portrait/i.test(s)) return mm('all');
+      return mm(q);
+    };
+  } catch (e) {}
+  try {
+    var o = { type: 'portrait-primary', angle: 0, onchange: null,
+      addEventListener: function () {}, removeEventListener: function () {}, dispatchEvent: function () { return true; },
+      lock: function () { return Promise.reject(new Error('no')); }, unlock: function () {} };
+    Object.defineProperty(screen, 'orientation', { get: function () { return o; }, configurable: true });
+  } catch (e) {}
+  try { Object.defineProperty(window, 'orientation', { get: function () { return 0; }, configurable: true }); } catch (e) {}
+  window.addEventListener('orientationchange', function (e) { e.stopImmediatePropagation(); }, true);
+})();
+''';

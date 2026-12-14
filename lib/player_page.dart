@@ -457,8 +457,9 @@ class _PlayerPageState extends State<PlayerPage> {
         // HD: trang YouTube luôn to bằng cả vùng app (thu nhỏ trang làm YouTube tưởng máy xoay
         // ngang → khởi động lại trình phát liên tục, tiếng khựng). Video chỉ hiện ở khung trên,
         // danh sách / nút nằm đè phần dưới.
+        // (Đã thử: thu nhỏ trang + báo "cầm dọc" vẫn khựng → trang phải to bằng cả vùng app.)
         final hdFull = _mode == PlayMode.hd;
-        final nb = _full ? null : Size(pw, phNormal);
+        final nb = _full || !hdFull ? null : Size(pw, phNormal);
         if (nb != _box) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _box = nb); });
         final bg = Theme.of(context).scaffoldBackgroundColor;
         Widget paper(Widget c) => hdFull ? ColoredBox(color: bg, child: c) : c;
@@ -614,7 +615,9 @@ class WebPlayer extends StatefulWidget {
   final List<double> eq;
   final bool autoplay;
   final Size? box;
+  final bool portrait;
   const WebPlayer({
+    this.portrait = false,
     this.autoplay = true,
     this.box,
     super.key,
@@ -709,6 +712,8 @@ class _WebPlayerState extends State<WebPlayer> {
           ),
         ),
         initialUserScripts: UnmodifiableListView([
+          if (widget.portrait)
+            UserScript(source: portraitJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
           if (!widget.autoplay)
             UserScript(source: 'window.__mrtNoAuto = true;', injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
           UserScript(source: adBlockJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),

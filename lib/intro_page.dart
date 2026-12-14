@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'home_page.dart';
 import 'store.dart';
+import 'updater.dart';
 
 /// Màn hình giới thiệu hiện mỗi lần mở app.
 class IntroPage extends StatefulWidget {
@@ -299,6 +300,8 @@ class _IntroPageState extends State<IntroPage>
                           const SizedBox(height: 12),
                           if (_countdown)
                             Text('Tự vào app sau 20 giây…', style: t.bodySmall?.copyWith(color: Colors.white54)),
+                          const SizedBox(height: 6),
+                          Text('Phiên bản $appVersion', style: t.bodySmall?.copyWith(color: Colors.white38)),
                         ],
                       ),
                     ),
