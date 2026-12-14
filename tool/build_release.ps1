@@ -1,4 +1,4 @@
-# Build bản phát hành: APK (32/64-bit) + Windows, rồi đóng gói vào C:\dev\MrT_Tube_release
+﻿# Build bản phát hành: APK (32/64-bit) + Windows, rồi đóng gói vào C:\dev\MrT_Tube_release
 $ErrorActionPreference = 'Continue'
 $env:Path = "C:\dev\tools;C:\dev\flutter\bin;$env:Path"
 $env:ANDROID_HOME = 'C:\dev\android'

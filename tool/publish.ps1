@@ -1,4 +1,4 @@
-# Phát hành bản mới lên GitHub → app trên điện thoại / TV / máy tính tự hỏi cập nhật.
+﻿# Phát hành bản mới lên GitHub → app trên điện thoại / TV / máy tính tự hỏi cập nhật.
 # Cách dùng:  & C:\dev\adfree_tube\tool\publish.ps1 -Version 1.2.0 -Notes "Sửa lỗi ..."
 param(
   [Parameter(Mandatory = $true)][string]$Version,
