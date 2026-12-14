@@ -1,0 +1,64 @@
+import 'package:adfree_tube/eq.dart';
+import 'package:adfree_tube/store.dart';
+import 'package:adfree_tube/yt_search.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('Đoán thể loại', () {
+    final cases = {
+      'Liên Khúc Bolero Trữ Tình Hay Nhất 2024': Genre.bolero,
+      'Nhạc Vàng Xưa Tuyển Chọn': Genre.bolero,
+      'Karaoke Duyên Phận Tone Nam': Genre.karaoke,
+      'NONSTOP Vinahouse 2024 - Nhạc Sàn Cực Mạnh': Genre.edm,
+      'Hoa Nở Không Màu (Remix)': Genre.edm,
+      'Nhạc Không Lời Piano Thư Giãn': Genre.instrumental,
+      'Nhạc Sống Thôn Quê Mới Nhất': Genre.live,
+      'Chúng Ta Của Hiện Tại - Sơn Tùng M-TP': Genre.pop,
+      'Bài hát tình cảm nhẹ nhàng': Genre.pop, // "tình cảm" không phải "tình ca"
+    };
+    cases.forEach((title, g) => test(title, () => expect(Eq.detect(title), g)));
+
+    test('theo nhóm khi tên bài không rõ', () {
+      expect(Eq.detect('Duyên Phận', hint: Eq.fromGroup('NHẠC VÀNG')), Genre.bolero);
+      expect(Eq.detect('Remix 2024', hint: Eq.fromGroup('NHẠC VÀNG')), Genre.edm);
+    });
+
+    test('bỏ dấu', () => expect(Eq.unaccent('nhạc sống thôn quê đẹp'), 'nhac song thon que dep'));
+  });
+
+  test('bộ lọc mpv', () {
+    expect(Eq.mpvAf(Eq.flat), '');
+    final af = Eq.mpvAf(Eq.presets[Genre.edm]!);
+    expect(af, startsWith('lavfi=[bass=g=6.0:f=80'));
+    expect(af, contains('volume=-3.0dB'));
+  });
+
+  group('Lưu trên máy', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await Store.init();
+    });
+
+    test('nghe tiếp chỗ đang dừng', () {
+      const dur = Duration(minutes: 5);
+      Store.savePosition('a', const Duration(seconds: 95), dur);
+      expect(Store.resumeAt('a'), const Duration(seconds: 95));
+      Store.savePosition('a', const Duration(seconds: 290), dur); // gần hết bài
+      expect(Store.resumeAt('a'), isNull);
+      Store.savePosition('b', const Duration(seconds: 5), dur); // mới nghe vài giây
+      expect(Store.resumeAt('b'), isNull);
+      Store.savePosition('c', const Duration(seconds: 30), const Duration(seconds: 60)); // bài quá ngắn
+      expect(Store.resumeAt('c'), isNull);
+    });
+
+    test('yêu thích', () {
+      final v = VideoItem(id: 'x1', title: 'Bài 1', channel: 'C');
+      expect(Store.toggleFavorite(v), isTrue);
+      expect(Store.isFavorite('x1'), isTrue);
+      expect(Store.favorites.single.title, 'Bài 1');
+      expect(Store.toggleFavorite(v), isFalse);
+      expect(Store.favorites, isEmpty);
+    });
+  });
+}

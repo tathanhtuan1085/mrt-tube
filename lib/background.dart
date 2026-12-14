@@ -1,0 +1,114 @@
+// Phát nền trên Android: dịch vụ foreground + thông báo điều khiển (màn hình khoá, tai nghe,
+// nút trên vô-lăng/màn hình ô tô qua Bluetooth). Giữ app sống khi tắt màn hình / mở app khác.
+//
+// Không xin "audio focus" → khi app khác phát âm thanh ngắn (chỉ đường, âm xi-nhan, thông báo)
+// nhạc vẫn chạy (hệ thống chỉ giảm âm lượng), không bị dừng như YouTube.
+import 'dart:io';
+
+import 'package:audio_service/audio_service.dart';
+
+/// Thứ đang phát (trình phát gốc hoặc WebView) đăng ký các hàm điều khiển vào đây.
+class PlaybackTarget {
+  final Future<void> Function() play;
+  final Future<void> Function() pause;
+  final Future<void> Function(Duration) seek;
+  PlaybackTarget({required this.play, required this.pause, required this.seek});
+}
+
+class BgAudio extends BaseAudioHandler with SeekHandler {
+  static BgAudio? _instance;
+  static BgAudio? get instance => _instance;
+  PlaybackTarget? _target;
+
+  /// Nút "bài tiếp" (thông báo, tai nghe, vô-lăng ô tô) → trang phát chuyển sang bài gợi ý.
+  static Future<void> Function()? onNext;
+
+  static Future<void> init() async {
+    if (!Platform.isAndroid) return; // Windows: app desktop vốn đã chạy nền được.
+    try {
+      _instance = await AudioService.init(
+        builder: () => BgAudio(),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: 'com.adfree.adfree_tube.playback',
+          androidNotificationChannelName: 'Đang phát',
+          androidNotificationOngoing: false,
+          // Giữ dịch vụ foreground cả khi tạm dừng → bấm phát lại từ thông báo không bị Android chặn.
+          androidStopForegroundOnPause: false,
+        ),
+      );
+    } catch (_) {
+      _instance = null;
+    }
+  }
+
+  /// Gắn trình phát hiện tại và hiện thông báo.
+  static void attach(PlaybackTarget t, {required String id, required String title, required String artist}) {
+    final h = _instance;
+    if (h == null) return;
+    h._target = t;
+    h.mediaItem.add(MediaItem(
+      id: id,
+      title: title.isEmpty ? 'MrT Tube' : title,
+      artist: artist,
+      artUri: Uri.parse('https://i.ytimg.com/vi/$id/hqdefault.jpg'),
+    ));
+  }
+
+  static void detach(PlaybackTarget t) {
+    final h = _instance;
+    if (h == null || h._target != t) return;
+    h._target = null;
+    h.playbackState.add(PlaybackState(processingState: AudioProcessingState.idle, playing: false));
+  }
+
+  /// Cập nhật trạng thái lên thông báo.
+  static void report({required bool playing, Duration position = Duration.zero, Duration? duration, bool buffering = false}) {
+    final h = _instance;
+    if (h == null || h._target == null) return;
+    // Bỏ qua cập nhật không đổi gì (vị trí chạy đúng như dự kiến): đỡ gọi sang Android mỗi giây.
+    final last = h.playbackState.value;
+    final expected = last.playing
+        ? last.updatePosition + DateTime.now().difference(last.updateTime)
+        : last.updatePosition;
+    if (last.playing == playing &&
+        (last.processingState == AudioProcessingState.buffering) == buffering &&
+        last.processingState != AudioProcessingState.idle &&
+        (duration == null || duration == Duration.zero || h.mediaItem.value?.duration == duration) &&
+        (position - expected).inMilliseconds.abs() < 2000) {
+      return;
+    }
+    if (duration != null && duration > Duration.zero && h.mediaItem.value?.duration != duration) {
+      h.mediaItem.add(h.mediaItem.value?.copyWith(duration: duration));
+    }
+    h.playbackState.add(PlaybackState(
+      controls: [
+        MediaControl.rewind,
+        playing ? MediaControl.pause : MediaControl.play,
+        MediaControl.skipToNext,
+      ],
+      systemActions: const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward, MediaAction.skipToNext},
+      androidCompactActionIndices: const [0, 1, 2],
+      processingState: buffering ? AudioProcessingState.buffering : AudioProcessingState.ready,
+      playing: playing,
+      updatePosition: position,
+    ));
+  }
+
+  @override
+  Future<void> play() async => _target?.play();
+  @override
+  Future<void> pause() async => _target?.pause();
+  @override
+  Future<void> seek(Duration position) async => _target?.seek(position);
+  @override
+  Future<void> rewind() async => _target?.seek(playbackState.value.position - const Duration(seconds: 10));
+  @override
+  Future<void> fastForward() async => _target?.seek(playbackState.value.position + const Duration(seconds: 10));
+  @override
+  Future<void> skipToNext() async => onNext?.call();
+  @override
+  Future<void> stop() async {
+    await _target?.pause();
+    await super.stop();
+  }
+}

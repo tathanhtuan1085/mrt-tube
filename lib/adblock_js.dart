@@ -1,0 +1,291 @@
+// Script chạy trong trang YouTube (WebView) trước mọi script của trang.
+//
+// 3 lớp:
+//  1. Cắt dữ liệu quảng cáo (adPlacements, playerAds, adSlots…) khỏi phản hồi JSON
+//     của YouTube → trình phát không biết có quảng cáo để chèn.
+//  2. Nếu quảng cáo vẫn lọt: tắt tiếng, tua tới cuối, bấm "Bỏ qua".
+//  3. Ẩn khung quảng cáo / banner / hộp thoại "trình chặn quảng cáo".
+const adBlockJs = r'''
+(function () {
+  if (window.__adfree) return;
+  window.__adfree = true;
+
+  var AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams',
+                 'adSignalsInfo', 'adInferredBlockingStatus'];
+
+  function prune(o) {
+    try {
+      if (!o || typeof o !== 'object') return o;
+      for (var i = 0; i < AD_KEYS.length; i++) {
+        if (AD_KEYS[i] in o) delete o[AD_KEYS[i]];
+      }
+      if (o.playerResponse) prune(o.playerResponse);
+      if (Array.isArray(o)) for (var j = 0; j < o.length; j++) if (o[j] && o[j].playerResponse) prune(o[j].playerResponse);
+      if (o.auxiliaryUi && o.auxiliaryUi.messageRenderers &&
+          o.auxiliaryUi.messageRenderers.enforcementMessageViewModel) {
+        delete o.auxiliaryUi.messageRenderers.enforcementMessageViewModel;
+      }
+    } catch (e) {}
+    return o;
+  }
+
+  // 1a. JSON.parse
+  var origParse = JSON.parse;
+  JSON.parse = function () { return prune(origParse.apply(this, arguments)); };
+
+  // 1b. fetch(...).json()
+  if (window.Response && Response.prototype.json) {
+    var origJson = Response.prototype.json;
+    Response.prototype.json = function () { return origJson.apply(this, arguments).then(prune); };
+  }
+
+  // 1c. Biến khởi tạo trong trang
+  ['ytInitialPlayerResponse', 'ytInitialData'].forEach(function (name) {
+    var val;
+    try {
+      Object.defineProperty(window, name, {
+        configurable: true,
+        get: function () { return val; },
+        set: function (v) { val = prune(v); }
+      });
+    } catch (e) {}
+  });
+
+  // 3. CSS ẩn quảng cáo
+  var css = [
+    '#masthead-ad', '#player-ads', '.ytp-ad-overlay-container', '.ytp-ad-message-container',
+    'ytd-ad-slot-renderer', 'ytd-in-feed-ad-layout-renderer', 'ytd-banner-promo-renderer',
+    'ytd-promoted-sparkles-web-renderer', 'ytd-display-ad-renderer', 'ytd-promoted-video-renderer',
+    'ytd-companion-slot-renderer', 'ytd-action-companion-ad-renderer', 'ytd-merch-shelf-renderer',
+    'ytd-statement-banner-renderer', 'ytd-enforcement-message-view-model',
+    'ad-slot-renderer', 'ytm-companion-ad-renderer', 'ytm-promoted-sparkles-web-renderer',
+    'ytm-promoted-video-renderer', 'ytm-companion-slot', 'ytm-ad-slot-renderer',
+    '.ytd-player-legacy-desktop-watch-ads-renderer', 'ytd-rich-item-renderer:has(ytd-ad-slot-renderer)',
+    'tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)'
+  ].join(',') + '{display:none!important}';
+  function addCss() {
+    if (document.getElementById('__adfree_css')) return;
+    var s = document.createElement('style');
+    s.id = '__adfree_css';
+    s.textContent = css;
+    (document.head || document.documentElement).appendChild(s);
+  }
+
+  // 2. Tua / bỏ qua quảng cáo lọt lưới
+  var wasMuted = null;
+  function tick() {
+    addCss();
+    var player = document.querySelector('.html5-video-player, #movie_player');
+    var video = document.querySelector('video');
+    var inAd = player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'));
+    if (video && inAd) {
+      if (wasMuted === null) wasMuted = video.muted;
+      video.muted = true;
+      try { video.playbackRate = 16; } catch (e) {}
+      if (isFinite(video.duration) && video.duration > 0) video.currentTime = video.duration;
+      var skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, .videoAdUiSkipButton');
+      if (skip) skip.click();
+    } else if (video && wasMuted !== null) {
+      video.muted = wasMuted;
+      wasMuted = null;
+      if (video.playbackRate > 2) video.playbackRate = 1;
+    }
+    // Hộp thoại chống chặn quảng cáo
+    var enf = document.querySelector('ytd-enforcement-message-view-model');
+    if (enf) {
+      var dlg = enf.closest('tp-yt-paper-dialog');
+      (dlg || enf).remove();
+      var bd = document.querySelector('tp-yt-iron-overlay-backdrop');
+      if (bd) bd.remove();
+      if (video && video.paused) video.play();
+    }
+  }
+  setInterval(tick, 300);
+  document.addEventListener('DOMContentLoaded', tick);
+})();
+''';
+
+// Phát nền: YouTube tự dừng video khi trang bị ẩn (app xuống nền / tắt màn hình) hoặc khi
+// app khác giành âm thanh (chỉ đường, âm xi-nhan, thông báo). Script này:
+//  - luôn báo trang "đang hiển thị";
+//  - nếu video bị dừng mà người dùng không bấm dừng → tự phát tiếp;
+//  - gửi trạng thái phát về app để hiện trên thông báo / màn hình khoá.
+const backgroundJs = r'''
+(function () {
+  if (window.__adfreeBg) return;
+  window.__adfreeBg = true;
+  try {
+    Object.defineProperty(document, 'hidden', { get: function () { return false; } });
+    Object.defineProperty(document, 'visibilityState', { get: function () { return 'visible'; } });
+    Object.defineProperty(document, 'webkitVisibilityState', { get: function () { return 'visible'; } });
+    Object.defineProperty(document, 'hasFocus', { value: function () { return true; } });
+  } catch (e) {}
+  ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'blur'].forEach(function (t) {
+    window.addEventListener(t, function (e) { e.stopImmediatePropagation(); }, true);
+    document.addEventListener(t, function (e) { e.stopImmediatePropagation(); }, true);
+  });
+
+  var userPaused = false, lastUser = 0;
+  // Mở bài không tự phát: giữ dừng tới khi người dùng bấm Play.
+  var hold = !!window.__mrtNoAuto;
+  // Chỉ tính thao tác thật của người dùng (bỏ qua các click do script tự bấm: nút bật tiếng, bỏ qua QC).
+  function markUser(e) { if (e && e.isTrusted) lastUser = Date.now(); }
+  ['pointerdown', 'touchstart', 'keydown', 'click'].forEach(function (t) {
+    document.addEventListener(t, markUser, true);
+  });
+  window.__adfreePlay = function () { hold = false; userPaused = false; var v = document.querySelector('video'); if (v) v.play(); };
+  window.__adfreePause = function () { userPaused = true; var v = document.querySelector('video'); if (v) v.pause(); };
+  window.__adfreeSeek = function (s) { var v = document.querySelector('video'); if (v) v.currentTime = s; };
+
+  var hooked = null;
+  setInterval(function () {
+    var v = document.querySelector('video');
+    if (!v) return;
+    if (hooked !== v) {
+      hooked = v;
+      v.__autoUnmute = true;
+      v.addEventListener('volumechange', function () {
+        if (Date.now() - lastUser < 1500) v.__autoUnmute = false; // người dùng tự tắt tiếng
+      });
+      v.addEventListener('pause', function () {
+        if (Date.now() - lastUser < 1500) userPaused = true;
+      });
+      v.addEventListener('play', function () {
+        if (Date.now() - lastUser < 1500) hold = false; // người dùng bấm Play trên video
+        else if (hold && !document.querySelector('.ad-showing')) { v.pause(); return; }
+        userPaused = false;
+      });
+    }
+    var ad = document.querySelector('.ad-showing');
+    // YouTube di động tự phát ở chế độ tắt tiếng → bật tiếng lại.
+    if (!ad && v.muted && v.__autoUnmute && !v.paused) {
+      v.muted = false;
+      var ub = document.querySelector('.ytp-unmute, .ytmVideoInfoUnmuteButton, button[aria-label*="nmute"], button[aria-label*="Bật tiếng"]');
+      if (ub) ub.click();
+    }
+    if (hold && !ad) {
+      if (!v.paused) v.pause();
+    } else if (v.paused && !v.ended && !userPaused && !ad && v.readyState > 1) {
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+    try {
+      window.flutter_inappwebview.callHandler('state', {
+        playing: !v.paused, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0,
+        ended: !!v.ended && !ad, ad: !!ad,
+        eq: window.__mrtEqState ? window.__mrtEqState() : '',
+        vid: (location.href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || '',
+        title: (document.title || '').replace(/ - YouTube$/, '')
+      });
+    } catch (e) {}
+  }, 1000);
+})();
+''';
+
+/// Phóng trình phát YouTube kín khung WebView (ẩn phần trang còn lại) để app tự hiện
+/// thông tin + danh sách gợi ý bên cạnh.
+const fillPlayerJs = r'''
+(function () {
+  var css = '#movie_player,.html5-video-player{position:fixed!important;left:0!important;top:0!important;' +
+    'width:100vw!important;height:100vh!important;max-height:none!important;z-index:2147483000!important;background:#000!important}' +
+    'html,body{overflow:hidden!important;background:#000!important}' +
+    'ytm-mobile-topbar-renderer,#masthead-container,header.mobile-topbar-header,.ghost-header,#header-bar,' +
+    '.ytp-fullscreen-button,.fullscreen-icon,button[aria-label*="ull screen"],button[aria-label*="oàn màn hình"]{display:none!important}';
+  function add() {
+    if (document.getElementById('__mrtfill')) return;
+    var st = document.createElement('style');
+    st.id = '__mrtfill';
+    st.textContent = css;
+    (document.head || document.documentElement).appendChild(st);
+  }
+  add();
+  document.addEventListener('DOMContentLoaded', add);
+  // Phím remote TV / bàn phím bấm khi trình phát đang giữ focus → báo cho app (thoát toàn màn hình,
+  // trả focus về danh sách). Không đụng phím phát/tạm dừng.
+  document.addEventListener('keydown', function (e) {
+    if (!e.isTrusted) return;
+    if (/^(Arrow(Up|Down|Left|Right)|Enter|Escape)$/.test(e.key)) {
+      if (!(e.repeat && e.key === 'Enter'))
+        try { window.flutter_inappwebview.callHandler('key', e.key); } catch (x) {}
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  // Giữ cố định chất lượng hình: đổi kích thước (toàn màn hình / thu nhỏ) không làm YouTube
+  // đổi chất lượng → không tải lại luồng → âm thanh không bị giật.
+  var lockedFor = '';
+  function lockQuality() {
+    try {
+      var mp = document.getElementById('movie_player');
+      var vid = (location.href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || '';
+      if (!mp || !vid || lockedFor === vid || !mp.getAvailableQualityLevels) return;
+      var q = mp.getAvailableQualityLevels() || [];
+      var want = ['hd720', 'large', 'medium'].filter(function (x) { return q.indexOf(x) >= 0; })[0];
+      if (!want) return;
+      if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange(want, want);
+      if (mp.setPlaybackQuality) mp.setPlaybackQuality(want);
+      lockedFor = vid;
+    } catch (x) {}
+  }
+  var last = '';
+  setInterval(function () {
+    add();
+    lockQuality();
+    var size = innerWidth + 'x' + innerHeight;
+    if (size !== last) { last = size; window.dispatchEvent(new Event('resize')); }
+  }, 1000);
+})();
+''';
+
+/// Tự chỉnh âm (EQ) bằng Web Audio. An toàn: chỉ nối âm thanh của video qua bộ lọc khi
+/// AudioContext đang chạy và video phát bằng MediaSource (blob:) — nếu không thì để nguyên.
+const eqJs = r'''
+(function () {
+  if (window.__mrtEqInit) return;
+  window.__mrtEqInit = true;
+  var AC = window.AudioContext || window.webkitAudioContext;
+  var F = [80, 250, 1000, 4000, 12000];
+  var ctx = null, el = null, pre = null, filters = [], want = null;
+  function build(v) {
+    if (!ctx) ctx = new AC();
+    if (ctx.state !== 'running') { ctx.resume().catch(function () {}); return; }
+    if (el === v) return;
+    if (!/^blob:/.test(v.currentSrc || v.src || '')) return;
+    var src = ctx.createMediaElementSource(v);
+    el = v;
+    pre = ctx.createGain();
+    filters = F.map(function (f, i) {
+      var b = ctx.createBiquadFilter();
+      b.type = i === 0 ? 'lowshelf' : i === F.length - 1 ? 'highshelf' : 'peaking';
+      b.frequency.value = f;
+      b.Q.value = 1;
+      return b;
+    });
+    var n = src;
+    n.connect(pre); n = pre;
+    filters.forEach(function (b) { n.connect(b); n = b; });
+    n.connect(ctx.destination);
+  }
+  function apply() {
+    if (!el || !want) return;
+    var mx = 0;
+    filters.forEach(function (b, i) { b.gain.value = want[i] || 0; if (want[i] > mx) mx = want[i]; });
+    pre.gain.value = Math.pow(10, -mx * 0.5 / 20); // chừa khoảng trống, tránh rè
+  }
+  function tick() {
+    try {
+      if (!AC || !want) return;
+      var v = document.querySelector('video');
+      if (!v) return;
+      var flat = want.every(function (x) { return !x; });
+      if (!el && flat) return; // EQ phẳng: không cần nối gì
+      if (!v.paused || el) build(v);
+      if (ctx && ctx.state === 'suspended' && el && !v.paused) ctx.resume().catch(function () {});
+      apply();
+    } catch (e) {}
+  }
+  window.__mrtEq = function (g) { want = g; tick(); };
+  window.__mrtEqState = function () { return ctx ? ctx.state + (el ? '+eq' : '') : 'none'; };
+  setInterval(tick, 1000);
+})();
+''';

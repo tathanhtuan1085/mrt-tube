@@ -1,0 +1,397 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'player_page.dart';
+import 'store.dart';
+import 'updater.dart';
+import 'video_card.dart';
+import 'voice.dart';
+import 'yt_search.dart';
+
+/// Trích ID video từ link YouTube (watch, youtu.be, shorts, live, embed) hoặc ID 11 ký tự.
+String? extractVideoId(String input) {
+  final s = input.trim();
+  if (RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(s)) return s;
+  final m = RegExp(r'(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})').firstMatch(s);
+  return m?.group(1);
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final _search = YtSearch();
+  final _ctrl = TextEditingController();
+  final _scroll = ScrollController();
+  List<VideoItem> _items = [];
+  String? _next;
+  String _query = '';
+  String? _group; // nhóm nhạc của kết quả đang xem ("Xem thêm")
+  bool _loading = false;
+  String? _error;
+  bool _showHistory = true;
+  List<VideoItem> _history = Store.history;
+  List<VideoItem> _favs = Store.favorites;
+  List<VideoItem> _suggest = [];
+  String? _suggestFor;
+
+  /// Các nhóm nhạc mặc định trên trang chủ: (tên nhóm, từ khoá tìm).
+  static const _genres = [
+    ('NHẠC HOT', 'nhạc trẻ hot nhất hiện nay'),
+    ('NHẠC AI', 'nhạc AI cover hay nhất'),
+    ('NHẠC VÀNG', 'nhạc vàng bolero tuyển chọn hay nhất'),
+    ('NHẠC KHÔNG LỜI', 'nhạc không lời thư giãn hay nhất'),
+    ('KARAOKE', 'karaoke beat chuẩn dễ hát'),
+    ('NHẠC SÀN', 'nhạc sàn remix cực mạnh'),
+    ('NHẠC SỐNG', 'nhạc sống thôn quê trữ tình'),
+  ];
+  final Map<String, List<VideoItem>> _genreItems = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSuggest();
+    // Mở app → kiểm tra bản mới trên GitHub (im lặng nếu không có / lỗi mạng).
+    Future.delayed(const Duration(seconds: 4), () {
+      if (mounted) Updater.check(context);
+    });
+    for (final g in _genres) {
+      _loadGenre(g.$1, g.$2);
+    }
+    _scroll.addListener(() {
+      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 600) _loadMore();
+    });
+  }
+
+  @override
+  void dispose() {
+    _search.close();
+    _ctrl.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Gợi ý trên trang chủ: các bài liên quan tới bài nghe gần nhất.
+  Future<void> _loadSuggest() async {
+    if (_history.isEmpty) return;
+    final id = _history.first.id;
+    if (id == _suggestFor && _suggest.isNotEmpty) return;
+    _suggestFor = id;
+    try {
+      final seen = _history.take(30).map((e) => e.id).toSet();
+      final r = await _search.related(id);
+      if (mounted && _suggestFor == id) {
+        setState(() => _suggest = r.where((v) => !seen.contains(v.id)).toList());
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadGenre(String name, String query) async {
+    // Hiện ngay bản đã lưu; còn mới (dưới 6 giờ) thì không tải lại.
+    final cached = Store.cachedGroup(name);
+    if (cached != null) {
+      _genreItems[name] = cached;
+      if (Store.groupFresh(name)) return;
+    }
+    try {
+      final page = await _search.search(query: query);
+      Store.cacheGroup(name, page.items);
+      if (mounted && page.items.isNotEmpty) setState(() => _genreItems[name] = page.items);
+    } catch (_) {
+      if (mounted && cached == null) setState(() => _genreItems[name] = const []);
+    }
+  }
+
+  Future<void> _voice() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final text = await Voice.listen(context);
+      if (!mounted || text == '') return; // '' = người dùng bấm Huỷ
+      if (text == null) {
+        messenger.showSnackBar(const SnackBar(content: Text('Không nghe rõ, bấm micro và nói lại nhé.')));
+        return;
+      }
+      _ctrl.text = text;
+      _submit(text);
+    } on PlatformException catch (e) {
+      messenger.showSnackBar(SnackBar(
+          content: Text(e.code == 'denied'
+              ? 'Cần cho phép MrT Tube dùng micro để tìm bằng giọng nói.'
+              : 'Thiết bị này chưa hỗ trợ tìm bằng giọng nói.')));
+    }
+  }
+
+  Future<void> _submit(String q, {String? group}) async {
+    q = q.trim();
+    _group = group;
+    if (q.isEmpty) return;
+    final id = extractVideoId(q);
+    // Chỉ coi là link khi có dạng URL (tránh nhầm từ khoá 11 ký tự là ID video).
+    if (id != null && (q.contains('youtu') || q.contains('/'))) {
+      _open(VideoItem(id: id, title: '', channel: ''));
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _query = q;
+      _showHistory = false;
+      _items = [];
+      _next = null;
+    });
+    try {
+      final page = await _search.search(query: q);
+      setState(() {
+        _items = page.items;
+        _next = page.continuation;
+      });
+      // Đã có kết quả → xoá ô tìm kiếm cho lần sau (trừ khi đang gõ câu khác).
+      if (_ctrl.text.trim() == q) _ctrl.clear();
+    } catch (e) {
+      setState(() => _error = '$e');
+    } finally {
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _next == null || _showHistory) return;
+    setState(() => _loading = true);
+    try {
+      final page = await _search.search(continuation: _next);
+      final seen = _items.map((e) => e.id).toSet();
+      setState(() {
+        _items = [..._items, ...page.items.where((e) => !seen.contains(e.id))];
+        _next = page.continuation;
+      });
+    } catch (_) {
+      _next = null;
+    } finally {
+      setState(() => _loading = false);
+    }
+  }
+
+  void _open(VideoItem v, {List<VideoItem>? queue, String? group}) async {
+    final said = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => PlayerPage(item: v, queue: queue, group: group)),
+    );
+    if (!mounted) return;
+    // Nói tìm kiếm từ trang đang phát → tìm luôn ở trang chủ.
+    if (said != null && said.trim().isNotEmpty) {
+      _ctrl.text = said;
+      _submit(said);
+    }
+    setState(() {
+      _history = Store.history;
+      _favs = Store.favorites;
+    });
+    _loadSuggest();
+  }
+
+  void _goHome() {
+    _ctrl.clear();
+    setState(() {
+      _showHistory = true;
+      _items = [];
+      _history = Store.history;
+      _error = null;
+      _next = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    final cols = width > 1400 ? 4 : width > 1000 ? 3 : width > 640 ? 2 : 1;
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 8,
+        leading: IconButton(
+          tooltip: 'Trang chủ / Lịch sử',
+          icon: const Icon(Icons.play_circle_fill, color: Colors.redAccent),
+          onPressed: _goHome,
+        ),
+        title: TextField(
+          controller: _ctrl,
+          textInputAction: TextInputAction.search,
+          onSubmitted: _submit,
+          decoration: InputDecoration(
+            hintText: 'Tìm video hoặc dán link YouTube…',
+            filled: true,
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(icon: const Icon(Icons.arrow_forward), onPressed: () => _submit(_ctrl.text)),
+            ]),
+          ),
+        ),
+        actions: [
+          PopupMenuButton<PlayMode>(
+            tooltip: 'Chế độ phát mặc định',
+            icon: Icon(Store.mode == PlayMode.hd ? Icons.hd_outlined : Icons.shield_outlined),
+            initialValue: Store.mode,
+            onSelected: (v) => setState(() => Store.mode = v),
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                  value: PlayMode.hd,
+                  child: ListTile(
+                      leading: Icon(Icons.hd_outlined),
+                      title: Text('HD — trình phát YouTube + chặn quảng cáo'))),
+              PopupMenuItem(
+                  value: PlayMode.native,
+                  child: ListTile(
+                      leading: Icon(Icons.shield_outlined),
+                      title: Text('Gốc 360p — chắc chắn không quảng cáo'))),
+            ],
+          ),
+          IconButton(
+            tooltip: 'Kiểm tra bản mới (đang dùng $appVersion)',
+            icon: const Icon(Icons.system_update),
+            onPressed: () => Updater.check(context, manual: true),
+          ),
+          if (Voice.supported)
+            IconButton(tooltip: 'Tìm bằng giọng nói', icon: const Icon(Icons.mic, color: Colors.redAccent), onPressed: _voice),
+        ],
+      ),
+      // Nút micro lớn, dễ bấm (điện thoại, TV).
+      floatingActionButton: Voice.supported
+          ? FloatingActionButton.large(
+              tooltip: 'Nói để tìm',
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+              onPressed: _voice,
+              child: const Icon(Icons.mic, size: 52),
+            )
+          : null,
+      body: Builder(builder: (_) {
+        if (_showHistory) return _homeView(cols);
+        if (_error != null) {
+          return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('Lỗi: $_error')));
+        }
+        if (_items.isEmpty && _loading) return const Center(child: CircularProgressIndicator());
+        if (_items.isEmpty) {
+          return Center(
+            child: Text(_showHistory ? 'Nhập từ khoá để tìm video — không quảng cáo.' : 'Không có kết quả.',
+                style: Theme.of(context).textTheme.titleMedium),
+          );
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _section('Kết quả: $_query'),
+          Expanded(
+            child: GridView.builder(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 120),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cols,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 16 / 14,
+              ),
+              itemCount: _items.length + (_loading ? 1 : 0),
+              itemBuilder: (_, i) {
+                if (i >= _items.length) return const Center(child: CircularProgressIndicator());
+                return VideoCard(item: _items[i], onTap: () => _open(_items[i], group: _group));
+              },
+            ),
+          ),
+        ]);
+      }),
+    );
+  }
+
+  Widget _section(String title, {Widget? trailing}) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
+        child: Row(children: [
+          Expanded(child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+          ?trailing,
+        ]),
+      );
+
+  /// Một hàng video cuộn ngang (remote TV: trái/phải trong hàng, lên/xuống giữa các nhóm).
+  Widget _row(List<VideoItem>? items, {bool autofocusFirst = false, bool asQueue = false, String? group}) {
+    if (items == null) {
+      return const SizedBox(height: 232, child: Center(child: CircularProgressIndicator()));
+    }
+    if (items.isEmpty) {
+      return const SizedBox(height: 60, child: Center(child: Text('Không tải được, kiểm tra mạng.')));
+    }
+    return SizedBox(
+      height: 232,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        itemCount: items.length,
+        itemBuilder: (_, i) => SizedBox(
+          width: 260,
+          child: VideoCard(
+            item: items[i],
+            autofocus: autofocusFirst && i == 0,
+            onTap: () => _open(items[i], queue: asQueue ? items : null, group: group),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _clearHistory() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Xoá lịch sử xem?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Không')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Xoá')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      Store.clearHistory();
+      setState(() {
+        _history = [];
+        _suggest = [];
+        _suggestFor = null;
+      });
+    }
+  }
+
+  /// Trang chủ: "Xem gần đây", "Gợi ý cho bạn", rồi các nhóm nhạc mặc định.
+  Widget _homeView(int cols) {
+    final recent = _history.take(30).toList();
+    return ListView(controller: _scroll, padding: const EdgeInsets.only(bottom: 130), children: [
+      if (recent.isNotEmpty) ...[
+        _section('Xem gần đây',
+            trailing: TextButton.icon(
+              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+              label: const Text('Xoá'),
+              onPressed: _clearHistory,
+            )),
+        _row(recent, autofocusFirst: true),
+      ],
+      if (_favs.isNotEmpty) ...[
+        _section('Yêu thích ❤  (${_favs.length} bài)',
+            trailing: TextButton.icon(
+              icon: const Icon(Icons.playlist_play),
+              label: const Text('Phát tất cả'),
+              onPressed: () => _open(_favs.first, queue: _favs),
+            )),
+        _row(_favs, asQueue: true),
+      ],
+      if (recent.isNotEmpty && _suggest.isNotEmpty) ...[_section('Gợi ý cho bạn'), _row(_suggest)],
+      for (final (i, g) in _genres.indexed) ...[
+        _section(g.$1,
+            trailing: TextButton(
+              onPressed: () {
+                _ctrl.text = g.$2;
+                _submit(g.$2, group: g.$1);
+              },
+              child: const Text('Xem thêm ›'),
+            )),
+        _row(_genreItems[g.$1], autofocusFirst: recent.isEmpty && i == 0, group: g.$1),
+      ],
+    ]);
+  }
+}

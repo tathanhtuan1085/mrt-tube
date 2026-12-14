@@ -1,0 +1,53 @@
+MrT Tube - nghe nhạc YouTube không quảng cáo
+==============================================
+
+WINDOWS (Windows 10/11, 64-bit)
+  1. Chép file MrT-Tube-Windows.zip sang máy.
+  2. Chuột phải > Extract All (Giải nén tất cả).
+  3. Mở thư mục vừa giải nén, chạy "CaiDat-MrT-Tube.cmd".
+     (Nếu Windows hiện "Windows protected your PC": bấm "More info" > "Run anyway".)
+  4. App tự mở. Lần sau mở "MrT Tube" ở Desktop hoặc Start Menu.
+  Gỡ cài đặt: chuột phải file GoCaiDat.ps1 trong
+  %LOCALAPPDATA%\Programs\MrT Tube > "Run with PowerShell".
+
+ANDROID (Android 7 trở lên)
+  1. Chép file MrT-Tube-Android.apk sang điện thoại (Zalo, cáp USB, Google Drive...).
+     Máy rất cũ (32-bit) thì dùng MrT-Tube-Android-may-cu-32bit.apk.
+  2. Mở file APK trên điện thoại > cho phép "Cài ứng dụng không rõ nguồn gốc" > Cài đặt.
+     (Nếu Play Protect cảnh báo: bấm "Vẫn cài đặt" — app không qua Play Store nên bị hỏi.)
+  3. Lần đầu mở, cho phép "Thông báo" để có nút điều khiển nhạc khi tắt màn hình.
+
+ANDROID TV (Sony Bravia, TCL, Xiaomi TV...)
+  Dùng file MrT-Tube-Android-may-cu-32bit.apk (TV Sony chạy 32-bit, file này nhẹ hơn).
+  Nếu báo INSUFFICIENT_STORAGE: gỡ bớt app / xoá bộ nhớ đệm trên TV rồi cài lại.
+  1. Trên TV: Cài đặt > Thiết bị (Device Preferences) > Giới thiệu (About) > bấm 7 lần
+     vào "Bản dựng" (Build) để bật Chế độ nhà phát triển.
+  2. Cài app "File Commander" hoặc "Send Files to TV" từ Google Play trên TV.
+  3. Chép file APK đó vào USB cắm TV (hoặc gửi bằng Send Files to TV).
+  4. Mở file APK bằng trình quản lý file > cho phép "Nguồn không xác định" > Cài đặt.
+  5. App hiện ở hàng ứng dụng trên màn hình chính TV. Dùng phím mũi tên + OK trên remote.
+
+TÍNH NĂNG
+  - Trang chủ: Xem gần đây, Gợi ý cho bạn, NHẠC HOT, NHẠC VÀNG, NHẠC KHÔNG LỜI,
+    KARAOKE, NHẠC SÀN, NHẠC SỐNG ("Xem thêm" để xem nhiều hơn).
+  - Nút micro đỏ: tìm bằng giọng nói (điện thoại, TV). Nói tên bài rồi nói "OK" hoặc "GO".
+  - Tạm dừng / phát: nút trên thanh tua, hoặc phím OK trên remote khi toàn màn hình.
+  - Yêu thích: bấm "Yêu thích" khi đang nghe; trang chủ có hàng Yêu thích + "Phát tất cả".
+  - Nghe tiếp: bài nghe dở, lần sau mở lại tự phát tiếp chỗ đang dừng ("Nghe từ đầu" để nghe lại).
+  - Tự chỉnh âm (EQ) theo thể loại: bolero, nhạc sàn, không lời... Tắt bằng nút "Âm thanh".
+  - Đang phát: danh sách gợi ý bên cạnh, "Tự phát bài tiếp" khi hết bài,
+    nút "Bài tiếp" (cả trên thông báo và nút Next trên xe/tai nghe).
+
+HAI CHẾ ĐỘ PHÁT (nút góc trên khi đang xem)
+  - HD: trình phát YouTube + tự chặn/tua quảng cáo. Chất lượng đầy đủ.
+  - Gốc 360p: trình phát riêng, chắc chắn 100% không quảng cáo.
+    (Hiện YouTube đang chặn chế độ này — app tự chuyển sang HD.)
+
+NGHE NỀN (ô tô, tắt màn hình, mở bản đồ)
+  - Nhạc tiếp tục chạy khi tắt màn hình hoặc chuyển sang app khác.
+  - Điều khiển trên thông báo / màn hình khoá / nút trên xe qua Bluetooth.
+  - Nếu máy vẫn tự dừng nhạc sau một lúc tắt màn hình (Xiaomi, Oppo, Samsung...):
+    Cài đặt > Ứng dụng > MrT Tube > Pin > chọn "Không hạn chế".
+
+KHI APP NGỪNG PHÁT ĐƯỢC
+  YouTube thỉnh thoảng thay đổi. Chuyển sang chế độ còn lại, hoặc nhờ cập nhật bản mới.
