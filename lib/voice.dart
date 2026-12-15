@@ -29,17 +29,49 @@ class Voice {
   }
 
   static final _endWord = RegExp(
-    r'[\s,.!?]+(?:ok|oke|okê|okay|okey|o\.?\s?k\.?|ô[\s-]?kê|go|gô)[\s,.!?]*$',
+    r'[\s,.!?]+(?:ok|oke|okê|okay|okey|o\.?\s?k\.?|ô[\s-]?kê|go|gô|gâu|tìm(?:\s+(?:đi|kiếm|nhé|nha|giúp))?)[\s,.!?]*$',
     caseSensitive: false,
     unicode: true,
   );
 
-  /// Bỏ chữ kết thúc "OK" / "GO" ở cuối câu. Trả về null nếu câu chưa có chữ kết thúc.
+  /// Bỏ chữ kết thúc "TÌM" / "OK" / "GO" ở cuối câu. Trả về null nếu câu chưa có chữ kết thúc.
   static String? stripEndWord(String s) {
     final m = _endWord.firstMatch(s);
     if (m == null) return null;
-    final t = s.substring(0, m.start).trim();
+    final t = clean(s.substring(0, m.start));
     return t.isEmpty ? null : t;
+  }
+
+  // Câu lệnh ở đầu câu ("tìm bài…", "mở bài…", "cho tôi nghe…") — không phải tên bài.
+  static final _lead = RegExp(
+    r'^(?:hãy\s+|làm ơn\s+)*(?:(?:cho (?:tôi|tui|anh|em|mình) nghe|mở cho (?:tôi|tui|anh|em|mình)|tìm kiếm)\s+(?:(?:bài hát|bài|ca khúc|nhạc|video)\s+(?:của\s+)?)?|(?:tìm|mở|bật|phát|nghe|kiếm)\s+(?:bài hát|bài|ca khúc|video)\s+(?:của\s+)?)',
+    caseSensitive: false,
+    unicode: true,
+  );
+  // Tiếng đệm / tiếng ồn hay bị nhận thành chữ.
+  static final _filler = RegExp(
+    r'(?<![\p{L}])(?:ừm|ừ|ờm|ờ|ơ|à|ạ|hmm|hm|uh|um|ừ thì|thì là)(?![\p{L}])',
+    caseSensitive: false,
+    unicode: true,
+  );
+  // Từ hay bị nghe sai → chữ đúng để tìm trên YouTube.
+  static final _fix = <RegExp, String>{
+    RegExp(r'\b(?:rì|ri|rề)\s?(?:mix|mít|mích)\b', caseSensitive: false, unicode: true): 'remix',
+    RegExp(r'bô\s?lê\s?r[ôo]', caseSensitive: false, unicode: true): 'bolero',
+    RegExp(r'(?:ca|cà|ka)\s?ra\s?(?:ô|o)\s?(?:kê|ke)', caseSensitive: false, unicode: true): 'karaoke',
+    RegExp(r'\b(?:lai|lài)\s?(?:sô|show)\b', caseSensitive: false, unicode: true): 'live show',
+    RegExp(r'\bmi\s?vi\b', caseSensitive: false, unicode: true): 'MV',
+    RegExp(r'\b(?:lô|lo)\s?(?:phai|fi)\b', caseSensitive: false, unicode: true): 'lofi',
+  };
+
+  /// Làm sạch câu nói: bỏ câu lệnh đầu câu, tiếng đệm, dấu câu; sửa từ hay nghe sai.
+  static String clean(String s) {
+    var t = s.replaceAll(RegExp(r'[,.!?;:"“”]+'), ' ');
+    t = t.replaceAll(_filler, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    t = t.replaceFirst(_lead, '').trim();
+    _fix.forEach((k, v) => t = t.replaceAll(k, v));
+    // Chỉ còn 1 ký tự (tiếng ồn) → coi như chưa nghe được gì.
+    return t.replaceAll(RegExp(r'\s+'), ' ').trim().length < 2 ? '' : t.trim();
   }
 
   static bool _finish = false;
@@ -88,7 +120,10 @@ class Voice {
         final done = stripEndWord(text);
         if (done != null) return done;
         // ready = false: đã dùng hộp thoại của Google (tự kết thúc) → không nghe lại.
-        if (_finish || !ready.value || text == heard) return text.isEmpty ? null : text;
+        if (_finish || !ready.value || text == heard) {
+          final c = clean(text);
+          return c.isEmpty ? null : c;
+        }
         heard = text;
         partial.value = text;
       }
@@ -126,7 +161,7 @@ class _ListeningDialog extends StatelessWidget {
           const SizedBox(height: 20),
           ValueListenableBuilder<bool>(
             valueListenable: Voice.ready,
-            builder: (_, r, _) => Text(r ? 'Đang nghe… nói tên bài hát rồi nói "OK" hoặc "GO" để tìm' : 'Đang mở micro…',
+            builder: (_, r, _) => Text(r ? 'Đang nghe… nói tên bài hát rồi nói "TÌM", "OK" hoặc "GO"' : 'Đang mở micro…',
                 textAlign: TextAlign.center),
           ),
           const SizedBox(height: 12),

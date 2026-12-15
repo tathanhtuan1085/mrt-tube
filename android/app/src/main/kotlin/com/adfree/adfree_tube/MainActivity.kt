@@ -86,6 +86,21 @@ class MainActivity : AudioServiceActivity() {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói tên bài hát hoặc ca sĩ")
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        // Cho nghỉ giữa câu lâu hơn một chút, không bị cắt ngang khi ngập ngừng.
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+    }
+
+    /// Chọn câu chắc chắn nhất trong các câu nhận được (bỏ câu rỗng / chỉ là tiếng ồn).
+    private fun best(b: Bundle?): String? {
+        val list = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return null
+        val conf = b.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+        return list.indices
+            .filter { list[it].trim().length >= 2 }
+            .maxByOrNull { if (conf != null && it < conf.size && conf[it] >= 0f) conf[it] - it * 0.01f else -it.toFloat() }
+            ?.let { list[it] }
     }
 
     /// Nhận giọng nói ngay trong app (không mở màn hình khác) → kết quả luôn quay về đúng chỗ.
@@ -110,7 +125,7 @@ class MainActivity : AudioServiceActivity() {
                 override fun onEndOfSpeech() {}
                 override fun onError(error: Int) { reply(null) }
                 override fun onResults(results: Bundle?) {
-                    reply(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull())
+                    reply(best(results))
                 }
                 override fun onPartialResults(partial: Bundle?) {
                     val t = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()

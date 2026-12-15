@@ -55,8 +55,35 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _full = false;
   bool _immersive = false;
 
-  /// Mở bài thì không tự phát: chờ người dùng bấm Play trên video.
+  /// Mở bài thì chờ 5 giây rồi tự phát (bấm Play / Tạm dừng trước đó thì theo người dùng).
   bool _autoPlay = false;
+  Timer? _autoTimer;
+  final _autoLeft = ValueNotifier<int>(0);
+
+  /// Đếm ngược 5 giây rồi tự phát; thử lại vài lần nếu trình phát chưa tải xong.
+  void _scheduleAutoStart() {
+    _autoTimer?.cancel();
+    final id = _item.id;
+    var tick = 0;
+    _autoLeft.value = 5;
+    _autoTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _item.id != id) return t.cancel();
+      tick++;
+      if (tick < 5) {
+        _autoLeft.value = 5 - tick;
+        return;
+      }
+      _autoLeft.value = 0;
+      if (_seek.playing.value || tick > 40) return t.cancel(); // đã phát / chờ quá lâu
+      _autoPlay = true;
+      if (tick % 2 == 1) _seek.play?.call();
+    });
+  }
+
+  void _cancelAutoStart() {
+    _autoTimer?.cancel();
+    _autoLeft.value = 0;
+  }
 
   /// Khung hiện video trong trang YouTube (null = cả màn hình).
   Size? _box;
@@ -68,9 +95,10 @@ class _PlayerPageState extends State<PlayerPage> {
     BgAudio.onNext = _playNext;
     HardwareKeyboard.instance.addHandler(_onKey);
     _seek.progress.addListener(_onProgress);
-    _seek.playing.value = false; // mở bài: chờ bấm Play
+    _seek.playing.value = false; // mở bài: 5 giây sau tự phát
     _poke();
     _start();
+    _scheduleAutoStart();
   }
 
   /// Lưu vị trí đang nghe (mỗi 5 giây) để lần sau mở lại nghe tiếp.
@@ -151,6 +179,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final now = DateTime.now();
     if (now.difference(_lastToggle) < const Duration(milliseconds: 350)) return;
     _lastToggle = now;
+    _cancelAutoStart(); // người dùng đã tự bấm
     final playing = _seek.playing.value;
     _seek.playing.value = !playing;
     if (!playing) _autoPlay = true; // đã bấm phát → đổi chế độ HD/Gốc vẫn phát tiếp
@@ -225,12 +254,17 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   /// Chuyển sang bài khác ngay trong trang (bấm gợi ý, hết bài, nút "bài tiếp").
-  /// [auto] = phát ngay (hết bài / bài tiếp). Bấm chọn bài → chờ bấm Play mới phát.
+  /// [auto] = phát ngay (hết bài / bài tiếp). Bấm chọn bài → 5 giây sau tự phát.
   void _play(VideoItem v, {bool auto = true}) {
     if (v.id == _item.id) return;
     _onProgress(force: true); // lưu chỗ đang nghe của bài cũ
     _autoPlay = auto;
     _seek.playing.value = auto;
+    if (auto) {
+      _cancelAutoStart();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _scheduleAutoStart(); });
+    }
     _seek.progress.value = (Duration.zero, Duration.zero);
     _poke();
     setState(() {
@@ -310,6 +344,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _seek.progress.removeListener(_onProgress);
     _idle?.cancel();
     _ctrlHide?.cancel();
+    _autoTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_onKey);
     if (_full) SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent));
     if (_immersive) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -324,8 +359,6 @@ class _PlayerPageState extends State<PlayerPage> {
     final size = MediaQuery.of(context).size;
     final narrow = size.width < 600;
     final wide = size.width >= 900;
-    // Đo trước SafeArea: điện thoại có thanh trạng thái (giờ), TV / máy tính thì không.
-    final hasStatusBar = MediaQuery.of(context).padding.top > 0;
     // Điện thoại quay ngang → video tự toàn màn hình (ẩn thanh trạng thái); quay dọc lại → bình thường.
     final autoFull = size.width > size.height && size.shortestSide < 600;
     final full = _full || autoFull;
@@ -534,9 +567,49 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
               ),
-            // TV / máy tính không có thanh trạng thái → tự hiện giờ, ngày khi toàn màn hình.
-            if (full && !hasStatusBar)
-              const Positioned(left: 12, top: 10, child: IgnorePointer(child: _Clock())),
+            // Bấm vào video: đang chạy → tạm dừng, đang dừng → chạy tiếp (nút ⏯ ở giữa).
+            if (_mode == PlayMode.hd)
+              Positioned(
+                left: 0,
+                top: 0,
+                width: full ? w : pw,
+                height: ((full ? h : phNormal) - 56).clamp(0.0, double.infinity),
+                child: ExcludeFocus(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _togglePlay,
+                    child: Center(
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _seek.playing,
+                        builder: (_, playing, _) => ValueListenableBuilder<int>(
+                          valueListenable: _autoLeft,
+                          builder: (_, left, _) => AnimatedOpacity(
+                            opacity: !playing || _ctrl ? 1 : 0,
+                            duration: const Duration(milliseconds: 300),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                                  padding: const EdgeInsets.all(10),
+                                  child: Icon(playing ? Icons.pause : Icons.play_arrow, size: 56, color: Colors.white),
+                                ),
+                                if (!playing && left > 0)
+                                  Container(
+                                    margin: const EdgeInsets.only(top: 8),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                                    child: Text('Tự phát sau $left giây', style: const TextStyle(color: Colors.white)),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         );
       },
@@ -1063,44 +1136,6 @@ class _SeekBarState extends State<_SeekBar> {
             );
           },
         ),
-      ),
-    );
-  }
-}
-
-/// Đồng hồ nhỏ góc màn hình (TV / máy tính không có thanh trạng thái).
-class _Clock extends StatefulWidget {
-  const _Clock();
-  @override
-  State<_Clock> createState() => _ClockState();
-}
-
-class _ClockState extends State<_Clock> {
-  Timer? _t;
-
-  @override
-  void initState() {
-    super.initState();
-    _t = Timer.periodic(const Duration(seconds: 10), (_) => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _t?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final n = DateTime.now();
-    String two(int x) => x.toString().padLeft(2, '0');
-    const wd = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(8)),
-      child: Text(
-        '${two(n.hour)}:${two(n.minute)}  ·  ${wd[n.weekday - 1]} ${two(n.day)}/${two(n.month)}',
-        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
       ),
     );
   }

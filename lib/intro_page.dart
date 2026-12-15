@@ -23,8 +23,8 @@ class _IntroPageState extends State<IntroPage>
     duration: const Duration(milliseconds: 1200),
   )..forward();
 
-  /// Tự vào app sau 20 giây, không cần bấm nút.
-  late final Timer _auto = Timer(const Duration(seconds: 20), _start);
+  /// Tự vào app sau 10 giây, không cần bấm nút.
+  late final Timer _auto = Timer(const Duration(seconds: 10), _start);
   bool _left = false;
   bool _countdown = true;
   String _line1 = Store.introLine1;
@@ -299,7 +299,7 @@ class _IntroPageState extends State<IntroPage>
                           ),
                           const SizedBox(height: 12),
                           if (_countdown)
-                            Text('Tự vào app sau 20 giây…', style: t.bodySmall?.copyWith(color: Colors.white54)),
+                            Text('Tự vào app sau 10 giây…', style: t.bodySmall?.copyWith(color: Colors.white54)),
                           const SizedBox(height: 6),
                           Text('Phiên bản $appVersion', style: t.bodySmall?.copyWith(color: Colors.white38)),
                         ],
