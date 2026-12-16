@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'player_page.dart';
+import 'radio_page.dart';
 import 'store.dart';
 import 'updater.dart';
 import 'video_card.dart';
@@ -200,6 +201,11 @@ class _HomePageState extends State<HomePage> {
       _favs = Store.favorites;
     });
     _loadSuggest();
+  }
+
+  Future<void> _openRadio(Station s) async {
+    final r = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => RadioPage(station: s)));
+    if (mounted && r == homeSignal) _goHome();
   }
 
   void _goHome() {
@@ -436,6 +442,18 @@ class _HomePageState extends State<HomePage> {
           _row(_favs, asQueue: true),
         ],
         if (recent.isNotEmpty && _suggest.isNotEmpty) ...[_section('Gợi ý cho bạn'), _row(_suggest)],
+        _section('ĐÀI VOV  (nghe trực tiếp)'),
+        SizedBox(
+          height: 180,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            children: [
+              for (final st in Station.all)
+                SizedBox(width: 220, child: StationCard(s: st, onTap: () => _openRadio(st))),
+            ],
+          ),
+        ),
         for (final (i, g) in _genres.indexed) ...[
           _section(
             g.$1,

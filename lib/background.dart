@@ -50,7 +50,7 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
       id: id,
       title: title.isEmpty ? 'MrT Tube' : title,
       artist: artist,
-      artUri: Uri.parse('https://i.ytimg.com/vi/$id/hqdefault.jpg'),
+      artUri: id.length == 11 ? Uri.parse('https://i.ytimg.com/vi/$id/hqdefault.jpg') : null, // đài: không có ảnh YouTube
     ));
   }
 
