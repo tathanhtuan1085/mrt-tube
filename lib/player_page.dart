@@ -49,8 +49,11 @@ class _PlayerPageState extends State<PlayerPage> {
   DateTime _lastSave = DateTime(0);
 
   int _eqLevel = Store.eqLevel;
-  Genre? _eqPick = Genre.values.where((g) => g.name == Store.eqGenre).firstOrNull;
-  Genre get _guess => Eq.detect(_item.title, hint: Eq.fromGroup(widget.group));
+  /// Thể loại chọn tay: chỉ cho bài đang nghe; sang bài khác lại tự đoán theo tên bài.
+  Genre? _eqPick;
+  // Nhóm trên trang chủ chỉ dùng để đoán cho bài mở đầu tiên; bài sau đoán theo tên bài.
+  Genre get _guess =>
+      Eq.detect(_item.title, hint: _item.id == widget.item.id || widget.queue != null ? Eq.fromGroup(widget.group) : null);
   Genre get _genre => _eqPick ?? _guess;
   List<double> get _eq => _eqAuto ? Eq.gains(_genre, _eqLevel) : Eq.flat;
 
@@ -72,10 +75,7 @@ class _PlayerPageState extends State<PlayerPage> {
             selected: sel,
             onSelected: (_) => upd(() {
               Store.eqAuto = _eqAuto = !off;
-              if (!off) {
-                _eqPick = g;
-                Store.eqGenre = g?.name;
-              }
+              if (!off) _eqPick = g;
             }),
           );
         }
@@ -100,7 +100,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 onSelectionChanged: _eqAuto ? (s) => upd(() => Store.eqLevel = _eqLevel = s.first) : null,
               ),
               const SizedBox(height: 8),
-              Text('Nghe bằng tai nghe / loa ngoài sẽ thấy rõ hơn loa điện thoại.',
+              Text('Chọn tay chỉ áp dụng cho bài đang nghe; bài sau lại tự động theo nhạc.\n'
+                  'Nghe bằng tai nghe / loa ngoài sẽ thấy rõ hơn loa điện thoại.',
                   style: Theme.of(ctx).textTheme.bodySmall),
             ]),
           ),
@@ -153,6 +154,7 @@ class _PlayerPageState extends State<PlayerPage> {
     BgAudio.onNext = _playNext;
     HardwareKeyboard.instance.addHandler(_onKey);
     _seek.progress.addListener(_onProgress);
+    Store.eqGenre = null; // bản 1.1.6–1.1.8 lưu thể loại chọn tay mãi → bỏ, về tự động
     _seek.playing.value = false; // mở bài: 5 giây sau tự phát
     _poke();
     _start();
@@ -335,6 +337,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (v.id == _item.id) return;
     _onProgress(force: true); // lưu chỗ đang nghe của bài cũ
     _autoPlay = auto;
+    _eqPick = null; // bài mới → âm thanh tự đoán lại theo bài
     _seek.playing.value = auto;
     if (auto) {
       _cancelAutoStart();
@@ -523,7 +526,7 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
               FilterChip(
                 avatar: const Icon(Icons.equalizer, size: 18),
-                label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]} · ${Eq.levelNames[_eqLevel]}' : 'Chỉnh âm: tắt'),
+                label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]}${_eqPick == null ? '' : ' (chọn tay)'} · ${Eq.levelNames[_eqLevel]}' : 'Chỉnh âm: tắt'),
                 selected: _eqAuto,
                 showCheckmark: false,
                 onSelected: (_) => _eqSheet(),
