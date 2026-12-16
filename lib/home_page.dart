@@ -117,10 +117,15 @@ class _HomePageState extends State<HomePage> {
       _ctrl.text = text;
       _submit(text);
     } on PlatformException catch (e) {
-      messenger.showSnackBar(SnackBar(
-          content: Text(e.code == 'denied'
-              ? 'Cần cho phép MrT Tube dùng micro để tìm bằng giọng nói.'
-              : 'Thiết bị này chưa hỗ trợ tìm bằng giọng nói.')));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            e.code == 'denied'
+                ? 'Cần cho phép MrT Tube dùng micro để tìm bằng giọng nói.'
+                : 'Thiết bị này chưa hỗ trợ tìm bằng giọng nói.',
+          ),
+        ),
+      );
     }
   }
 
@@ -176,10 +181,16 @@ class _HomePageState extends State<HomePage> {
 
   void _open(VideoItem v, {List<VideoItem>? queue, String? group}) async {
     final said = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => PlayerPage(item: v, queue: queue, group: group)),
+      MaterialPageRoute(
+        builder: (_) => PlayerPage(item: v, queue: queue, group: group),
+      ),
     );
     if (!mounted) return;
     // Nói tìm kiếm từ trang đang phát → tìm luôn ở trang chủ.
+    if (said == homeSignal) {
+      _goHome(); // nút Trang chủ ở trang đang phát
+      return;
+    }
     if (said != null && said.trim().isNotEmpty) {
       _ctrl.text = said;
       _submit(said);
@@ -205,111 +216,148 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
-    final cols = width > 1400 ? 4 : width > 1000 ? 3 : width > 640 ? 2 : 1;
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 8,
-        leading: IconButton(
-          tooltip: 'Trang chủ / Lịch sử',
-          icon: const Icon(Icons.play_circle_fill, color: Colors.redAccent),
-          onPressed: _goHome,
-        ),
-        title: TextField(
-          controller: _ctrl,
-          textInputAction: TextInputAction.search,
-          onSubmitted: _submit,
-          decoration: InputDecoration(
-            hintText: 'Tìm video hoặc dán link YouTube…',
-            filled: true,
-            isDense: true,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(icon: const Icon(Icons.arrow_forward), onPressed: () => _submit(_ctrl.text)),
-            ]),
+    final cols = width > 1400
+        ? 4
+        : width > 1000
+        ? 3
+        : width > 640
+        ? 2
+        : 1;
+    return PopScope(
+      canPop: _showHistory, // đang xem kết quả tìm → Back về trang chủ, không thoát app
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goHome();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 8,
+          leading: IconButton(
+            tooltip: 'Trang chủ',
+            icon: const Icon(Icons.home, color: Colors.redAccent, size: 30),
+            onPressed: _goHome,
           ),
-        ),
-        actions: [
-          PopupMenuButton<PlayMode>(
-            tooltip: 'Chế độ phát mặc định',
-            icon: Icon(Store.mode == PlayMode.hd ? Icons.hd_outlined : Icons.shield_outlined),
-            initialValue: Store.mode,
-            onSelected: (v) => setState(() => Store.mode = v),
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                  value: PlayMode.hd,
-                  child: ListTile(
-                      leading: Icon(Icons.hd_outlined),
-                      title: Text('HD — trình phát YouTube + chặn quảng cáo'))),
-              PopupMenuItem(
-                  value: PlayMode.native,
-                  child: ListTile(
-                      leading: Icon(Icons.shield_outlined),
-                      title: Text('Gốc 360p — chắc chắn không quảng cáo'))),
-            ],
-          ),
-          IconButton(
-            tooltip: 'Kiểm tra bản mới (đang dùng $appVersion)',
-            icon: const Icon(Icons.system_update),
-            onPressed: () => Updater.check(context, manual: true),
-          ),
-          if (Voice.supported)
-            IconButton(tooltip: 'Tìm bằng giọng nói', icon: const Icon(Icons.mic, color: Colors.redAccent), onPressed: _voice),
-        ],
-      ),
-      // Nút micro lớn, dễ bấm (điện thoại, TV).
-      floatingActionButton: Voice.supported
-          ? FloatingActionButton.large(
-              tooltip: 'Nói để tìm',
-              backgroundColor: Colors.redAccent,
-              foregroundColor: Colors.white,
-              onPressed: _voice,
-              child: const Icon(Icons.mic, size: 52),
-            )
-          : null,
-      body: Builder(builder: (_) {
-        if (_showHistory) return _homeView(cols);
-        if (_error != null) {
-          return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('Lỗi: $_error')));
-        }
-        if (_items.isEmpty && _loading) return const Center(child: CircularProgressIndicator());
-        if (_items.isEmpty) {
-          return Center(
-            child: Text(_showHistory ? 'Nhập từ khoá để tìm video — không quảng cáo.' : 'Không có kết quả.',
-                style: Theme.of(context).textTheme.titleMedium),
-          );
-        }
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _section('Kết quả: $_query'),
-          Expanded(
-            child: GridView.builder(
-              controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 120),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: cols,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 16 / 14,
+          title: TextField(
+            controller: _ctrl,
+            textInputAction: TextInputAction.search,
+            onSubmitted: _submit,
+            decoration: InputDecoration(
+              hintText: 'Tìm video hoặc dán link YouTube…',
+              filled: true,
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [IconButton(icon: const Icon(Icons.arrow_forward), onPressed: () => _submit(_ctrl.text))],
               ),
-              itemCount: _items.length + (_loading ? 1 : 0),
-              itemBuilder: (_, i) {
-                if (i >= _items.length) return const Center(child: CircularProgressIndicator());
-                return VideoCard(item: _items[i], onTap: () => _open(_items[i], group: _group));
-              },
             ),
           ),
-        ]);
-      }),
+          actions: [
+            PopupMenuButton<PlayMode>(
+              tooltip: 'Chế độ phát mặc định',
+              icon: Icon(Store.mode == PlayMode.hd ? Icons.hd_outlined : Icons.shield_outlined),
+              initialValue: Store.mode,
+              onSelected: (v) => setState(() => Store.mode = v),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: PlayMode.hd,
+                  child: ListTile(
+                    leading: Icon(Icons.hd_outlined),
+                    title: Text('HD — trình phát YouTube + chặn quảng cáo'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: PlayMode.native,
+                  child: ListTile(
+                    leading: Icon(Icons.shield_outlined),
+                    title: Text('Gốc 360p — chắc chắn không quảng cáo'),
+                  ),
+                ),
+              ],
+            ),
+            IconButton(
+              tooltip: 'Kiểm tra bản mới (đang dùng $appVersion)',
+              icon: const Icon(Icons.system_update),
+              onPressed: () => Updater.check(context, manual: true),
+            ),
+            if (Voice.supported)
+              IconButton(
+                tooltip: 'Tìm bằng giọng nói',
+                icon: const Icon(Icons.mic, color: Colors.redAccent),
+                onPressed: _voice,
+              ),
+          ],
+        ),
+        // Nút micro lớn, dễ bấm (điện thoại, TV).
+        floatingActionButton: Voice.supported
+            ? FloatingActionButton.large(
+                tooltip: 'Nói để tìm',
+                backgroundColor: Colors.redAccent,
+                foregroundColor: Colors.white,
+                onPressed: _voice,
+                child: const Icon(Icons.mic, size: 52),
+              )
+            : null,
+        body: Builder(
+          builder: (_) {
+            if (_showHistory) return _homeView(cols);
+            if (_error != null) {
+              return Center(
+                child: Padding(padding: const EdgeInsets.all(24), child: Text('Lỗi: $_error')),
+              );
+            }
+            if (_items.isEmpty && _loading) return const Center(child: CircularProgressIndicator());
+            if (_items.isEmpty) {
+              return Center(
+                child: Text(
+                  _showHistory ? 'Nhập từ khoá để tìm video — không quảng cáo.' : 'Không có kết quả.',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _section('Kết quả: $_query'),
+                Expanded(
+                  child: GridView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 120),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: cols,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      childAspectRatio: 16 / 14,
+                    ),
+                    itemCount: _items.length + (_loading ? 1 : 0),
+                    itemBuilder: (_, i) {
+                      if (i >= _items.length) return const Center(child: CircularProgressIndicator());
+                      return VideoCard(
+                        item: _items[i],
+                        onTap: () => _open(_items[i], group: _group),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 
   Widget _section(String title, {Widget? trailing}) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
-        child: Row(children: [
-          Expanded(child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
-          ?trailing,
-        ]),
-      );
+    padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        ),
+        ?trailing,
+      ],
+    ),
+  );
 
   /// Một hàng video cuộn ngang (remote TV: trái/phải trong hàng, lên/xuống giữa các nhóm).
   Widget _row(List<VideoItem>? items, {bool autofocusFirst = false, bool asQueue = false, String? group}) {
@@ -361,37 +409,47 @@ class _HomePageState extends State<HomePage> {
   /// Trang chủ: "Xem gần đây", "Gợi ý cho bạn", rồi các nhóm nhạc mặc định.
   Widget _homeView(int cols) {
     final recent = _history.take(30).toList();
-    return ListView(controller: _scroll, padding: const EdgeInsets.only(bottom: 130), children: [
-      if (recent.isNotEmpty) ...[
-        _section('Xem gần đây',
+    return ListView(
+      controller: _scroll,
+      padding: const EdgeInsets.only(bottom: 130),
+      children: [
+        if (recent.isNotEmpty) ...[
+          _section(
+            'Xem gần đây',
             trailing: TextButton.icon(
               icon: const Icon(Icons.delete_sweep_outlined, size: 18),
               label: const Text('Xoá'),
               onPressed: _clearHistory,
-            )),
-        _row(recent, autofocusFirst: true),
-      ],
-      if (_favs.isNotEmpty) ...[
-        _section('Yêu thích ❤  (${_favs.length} bài)',
+            ),
+          ),
+          _row(recent, autofocusFirst: true),
+        ],
+        if (_favs.isNotEmpty) ...[
+          _section(
+            'Yêu thích ❤  (${_favs.length} bài)',
             trailing: TextButton.icon(
               icon: const Icon(Icons.playlist_play),
               label: const Text('Phát tất cả'),
               onPressed: () => _open(_favs.first, queue: _favs),
-            )),
-        _row(_favs, asQueue: true),
-      ],
-      if (recent.isNotEmpty && _suggest.isNotEmpty) ...[_section('Gợi ý cho bạn'), _row(_suggest)],
-      for (final (i, g) in _genres.indexed) ...[
-        _section(g.$1,
+            ),
+          ),
+          _row(_favs, asQueue: true),
+        ],
+        if (recent.isNotEmpty && _suggest.isNotEmpty) ...[_section('Gợi ý cho bạn'), _row(_suggest)],
+        for (final (i, g) in _genres.indexed) ...[
+          _section(
+            g.$1,
             trailing: TextButton(
               onPressed: () {
                 _ctrl.text = g.$2;
                 _submit(g.$2, group: g.$1);
               },
               child: const Text('Xem thêm ›'),
-            )),
-        _row(_genreItems[g.$1], autofocusFirst: recent.isEmpty && i == 0, group: g.$1),
+            ),
+          ),
+          _row(_genreItems[g.$1], autofocusFirst: recent.isEmpty && i == 0, group: g.$1),
+        ],
       ],
-    ]);
+    );
   }
 }

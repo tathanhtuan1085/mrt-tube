@@ -194,6 +194,7 @@ class _PlayerPageState extends State<PlayerPage> {
     }
 
     try {
+      if (!mounted) return;
       final text = await Voice.listen(context);
       if (!mounted) return;
       if (text == null || text == '') resume();
@@ -700,6 +701,11 @@ class _PlayerPageState extends State<PlayerPage> {
           appBar: full
               ? null
               : AppBar(
+                  leading: IconButton(
+                    tooltip: 'Về trang chủ',
+                    icon: const Icon(Icons.home, color: Colors.redAccent, size: 30),
+                    onPressed: () => Navigator.of(context).pop(homeSignal),
+                  ),
                   title: Text(
                     _item.title.isEmpty ? 'MrT Tube' : _item.title,
                     maxLines: 1,
@@ -1105,6 +1111,9 @@ class _NativePlayerState extends State<NativePlayer> {
 }
 
 /// Cầu nối tua video giữa trang và trình phát đang chạy (HD hoặc Gốc).
+/// Kết quả trả về trang chủ khi bấm nút Trang chủ ở trang đang phát.
+const homeSignal = '\u0000home';
+
 class SeekCtl {
   /// Bài mà [progress] đang nói tới.
   String id = '';
