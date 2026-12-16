@@ -179,15 +179,32 @@ class _PlayerPageState extends State<PlayerPage> {
   /// Tìm bằng giọng nói ngay khi đang nghe: về trang chủ với từ khoá vừa nói.
   Future<void> _voice() async {
     final messenger = ScaffoldMessenger.of(context);
+    // Dừng nhạc khi nghe giọng nói (đỡ ồn, micro nghe rõ hơn); huỷ / không nghe rõ thì phát lại.
+    final wasPlaying = _seek.playing.value || (_autoTimer?.isActive ?? false);
+    _cancelAutoStart();
+    if (_seek.playing.value) {
+      _seek.playing.value = false;
+      await _seek.pause?.call();
+    }
+    void resume() {
+      if (!mounted || !wasPlaying) return;
+      _autoPlay = true;
+      _seek.playing.value = true;
+      _seek.play?.call();
+    }
+
     try {
       final text = await Voice.listen(context);
-      if (!mounted || text == '') return;
+      if (!mounted) return;
+      if (text == null || text == '') resume();
+      if (text == '') return;
       if (text == null) {
         messenger.showSnackBar(const SnackBar(content: Text('Không nghe rõ, bấm micro và nói lại nhé.')));
         return;
       }
       Navigator.of(context).pop(text);
     } on PlatformException catch (e) {
+      resume();
       messenger.showSnackBar(SnackBar(
           content: Text(e.code == 'denied'
               ? 'Cần cho phép MrT Tube dùng micro để tìm bằng giọng nói.'
