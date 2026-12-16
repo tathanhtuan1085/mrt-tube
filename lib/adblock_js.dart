@@ -263,8 +263,8 @@ const eqJs = r'''
   if (window.__mrtEqInit) return;
   window.__mrtEqInit = true;
   var AC = window.AudioContext || window.webkitAudioContext;
-  var F = [80, 250, 1000, 4000, 12000];
-  var ctx = null, el = null, pre = null, filters = [], want = null;
+  var F = [120, 400, 1500, 3500, 10000];
+  var ctx = null, el = null, pre = null, lim = null, filters = [], want = null;
   function build(v) {
     if (!ctx) ctx = new AC();
     if (ctx.state !== 'running') { ctx.resume().catch(function () {}); return; }
@@ -277,19 +277,23 @@ const eqJs = r'''
       var b = ctx.createBiquadFilter();
       b.type = i === 0 ? 'lowshelf' : i === F.length - 1 ? 'highshelf' : 'peaking';
       b.frequency.value = f;
-      b.Q.value = 1;
+      b.Q.value = i === 0 || i === F.length - 1 ? 0.7 : 0.9;
       return b;
     });
+    // Bộ chặn đỉnh: tăng mạnh mà không bị rè / vỡ tiếng.
+    lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20;
+    lim.attack.value = 0.002; lim.release.value = 0.15;
     var n = src;
     n.connect(pre); n = pre;
     filters.forEach(function (b) { n.connect(b); n = b; });
-    n.connect(ctx.destination);
+    n.connect(lim); lim.connect(ctx.destination);
   }
   function apply() {
     if (!el || !want) return;
     var mx = 0;
     filters.forEach(function (b, i) { b.gain.value = want[i] || 0; if (want[i] > mx) mx = want[i]; });
-    pre.gain.value = Math.pow(10, -mx * 0.5 / 20); // chừa khoảng trống, tránh rè
+    pre.gain.value = Math.pow(10, -mx * 0.35 / 20); // chừa khoảng trống; phần đỉnh còn lại do bộ chặn lo
   }
   function tick() {
     try {

@@ -66,6 +66,14 @@ class Store {
   static bool get eqAuto => _p.getBool('eqAuto') ?? true;
   static set eqAuto(bool v) => _p.setBool('eqAuto', v);
 
+  /// Mức chỉnh âm: 0 Nhẹ, 1 Vừa, 2 Mạnh.
+  static int get eqLevel => _p.getInt('eqLevel') ?? 1;
+  static set eqLevel(int v) => _p.setInt('eqLevel', v);
+
+  /// Thể loại chọn tay (tên Genre); null = tự đoán theo tên bài.
+  static String? get eqGenre => _p.getString('eqGenre');
+  static set eqGenre(String? v) => v == null ? _p.remove('eqGenre') : _p.setString('eqGenre', v);
+
   // ---- Nghe tiếp chỗ đang dừng: id → giây (giữ 150 bài gần nhất) ----
   static Map<String, int>? _pos;
   static Map<String, int> get _positions => _pos ??= {

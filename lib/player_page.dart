@@ -48,8 +48,66 @@ class _PlayerPageState extends State<PlayerPage> {
   Duration? _startAt;
   DateTime _lastSave = DateTime(0);
 
-  Genre get _genre => Eq.detect(_item.title, hint: Eq.fromGroup(widget.group));
-  List<double> get _eq => _eqAuto ? Eq.presets[_genre]! : Eq.flat;
+  int _eqLevel = Store.eqLevel;
+  Genre? _eqPick = Genre.values.where((g) => g.name == Store.eqGenre).firstOrNull;
+  Genre get _guess => Eq.detect(_item.title, hint: Eq.fromGroup(widget.group));
+  Genre get _genre => _eqPick ?? _guess;
+  List<double> get _eq => _eqAuto ? Eq.gains(_genre, _eqLevel) : Eq.flat;
+
+  /// Bảng chỉnh âm: bật/tắt, chọn thể loại (hoặc tự đoán), mức Nhẹ / Vừa / Mạnh.
+  void _eqSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+        void upd(VoidCallback f) {
+          setState(f);
+          set(() {});
+        }
+
+        Widget pick(String label, Genre? g, {bool off = false}) {
+          final sel = off ? !_eqAuto : _eqAuto && _eqPick == g;
+          return ChoiceChip(
+            label: Text(label),
+            selected: sel,
+            onSelected: (_) => upd(() {
+              Store.eqAuto = _eqAuto = !off;
+              if (!off) {
+                _eqPick = g;
+                Store.eqGenre = g?.name;
+              }
+            }),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Kiểu âm thanh', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                pick('Tự động (${Eq.names[_guess]})', null),
+                for (final g in Genre.values) pick(Eq.names[g]!, g),
+                pick('Tắt', null, off: true),
+              ]),
+              const SizedBox(height: 16),
+              const Text('Mức chỉnh', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 8),
+              SegmentedButton<int>(
+                segments: [for (var i = 0; i < 3; i++) ButtonSegment(value: i, label: Text(Eq.levelNames[i]))],
+                selected: {_eqLevel},
+                onSelectionChanged: _eqAuto ? (s) => upd(() => Store.eqLevel = _eqLevel = s.first) : null,
+              ),
+              const SizedBox(height: 8),
+              Text('Nghe bằng tai nghe / loa ngoài sẽ thấy rõ hơn loa điện thoại.',
+                  style: Theme.of(ctx).textTheme.bodySmall),
+            ]),
+          ),
+        );
+      }),
+    );
+  }
 
   /// Toàn màn hình: tự bật sau vài giây không thao tác; Back / phím remote / nút thu nhỏ để thoát.
   bool _full = false;
@@ -447,13 +505,10 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
               FilterChip(
                 avatar: const Icon(Icons.equalizer, size: 18),
-                label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]}' : 'Tự chỉnh âm: tắt'),
+                label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]} · ${Eq.levelNames[_eqLevel]}' : 'Chỉnh âm: tắt'),
                 selected: _eqAuto,
                 showCheckmark: false,
-                onSelected: (v) {
-                  Store.eqAuto = v;
-                  setState(() => _eqAuto = v);
-                },
+                onSelected: (_) => _eqSheet(),
               ),
             ],
           ),

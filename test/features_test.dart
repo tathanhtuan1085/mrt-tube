@@ -29,9 +29,11 @@ void main() {
 
   test('bộ lọc mpv', () {
     expect(Eq.mpvAf(Eq.flat), '');
-    final af = Eq.mpvAf(Eq.presets[Genre.edm]!);
-    expect(af, startsWith('lavfi=[bass=g=6.0:f=80'));
-    expect(af, contains('volume=-3.0dB'));
+    expect(Eq.gains(Genre.edm, 0), Eq.presets[Genre.edm]);
+    expect(Eq.gains(Genre.edm, 2)[0], 10.5); // Mạnh: trầm +10.5 dB
+    final af = Eq.mpvAf(Eq.gains(Genre.edm, 1));
+    expect(af, startsWith('lavfi=[bass=g=7.0:f=120'));
+    expect(af, contains('volume=-3.1dB'));
   });
 
   group('Lưu trên máy', () {

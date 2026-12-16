@@ -4,17 +4,28 @@
 enum Genre { pop, bolero, instrumental, karaoke, edm, live }
 
 class Eq {
-  /// Tần số các dải (Hz): trầm, trầm-trung, trung, trung-cao, cao.
-  static const bands = [80, 250, 1000, 4000, 12000];
+  /// Tần số các dải (Hz): trầm, trầm-trung, trung, trung-cao (giọng hát), cao.
+  /// Dải trầm đặt ở 120 Hz để loa điện thoại cũng nghe được (loa nhỏ gần như không phát 80 Hz).
+  static const bands = [120, 400, 1500, 3500, 10000];
 
+  /// Mức cơ bản; nhân với hệ số của mức Nhẹ / Vừa / Mạnh.
   static const presets = <Genre, List<double>>{
-    Genre.pop: [3, 1, 0, 1, 2],
-    Genre.bolero: [2, 2, 0, 2, 1], // ấm, rõ giọng ca
-    Genre.instrumental: [1, 0, 0, 1, 3], // trong, sáng (piano, guitar, sáo)
-    Genre.karaoke: [3, 1, 0, 1, 1],
-    Genre.edm: [6, 3, -1, 1, 3], // trầm mạnh cho nhạc sàn, remix
-    Genre.live: [4, 2, 0, 2, 1], // nhạc sống: organ, trống
+    Genre.pop: [3, 1, -1, 1.5, 2],
+    Genre.bolero: [2, 1.5, -0.5, 2, 1], // ấm, rõ giọng ca
+    Genre.instrumental: [1.5, 0, -0.5, 1, 2.5], // trong, sáng (piano, guitar, sáo)
+    Genre.karaoke: [3, 1, 0, 1.5, 1.5],
+    Genre.edm: [4, 1.5, -1.5, 0.5, 2], // trầm mạnh cho nhạc sàn, remix
+    Genre.live: [3.5, 1.5, -0.5, 1.5, 1.5], // nhạc sống: organ, trống
   };
+
+  static const levelNames = ['Nhẹ', 'Vừa', 'Mạnh'];
+  static const _mult = [1.0, 1.8, 2.6];
+
+  /// Mức tăng/giảm (dB) của thể loại [g] ở mức [level] (0 Nhẹ, 1 Vừa, 2 Mạnh).
+  static List<double> gains(Genre g, int level) {
+    final m = _mult[level.clamp(0, 2)];
+    return [for (final x in presets[g]!) (x * m * 2).round() / 2];
+  }
 
   static const names = <Genre, String>{
     Genre.pop: 'Nhạc trẻ',
@@ -62,10 +73,10 @@ class Eq {
   /// Bộ lọc mpv (chế độ Gốc). Giảm âm lượng chung theo mức tăng lớn nhất để không bị rè.
   static String mpvAf(List<double> g) {
     if (g.every((x) => x == 0)) return '';
-    final pre = -(g.reduce((a, b) => a > b ? a : b) * 0.5);
+    final pre = -(g.reduce((a, b) => a > b ? a : b) * 0.45);
     final f = [
       'bass=g=${g[0]}:f=${bands[0]}',
-      for (var i = 1; i < 4; i++) 'equalizer=f=${bands[i]}:t=o:w=1:g=${g[i]}',
+      for (var i = 1; i < 4; i++) 'equalizer=f=${bands[i]}:t=o:w=1.2:g=${g[i]}',
       'treble=g=${g[4]}:f=${bands[4]}',
       'volume=${pre.toStringAsFixed(1)}dB',
     ];
