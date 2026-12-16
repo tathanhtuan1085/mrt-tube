@@ -100,7 +100,7 @@ const adBlockJs = r'''
       if (video && video.paused) video.play();
     }
   }
-  setInterval(tick, 300);
+  setInterval(tick, 500);
   document.addEventListener('DOMContentLoaded', tick);
 })();
 ''';
@@ -186,6 +186,7 @@ const backgroundJs = r'''
         wt: window.__mrtWaiting || 0,
         dr: (v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : -1),
         eq: window.__mrtEqState ? window.__mrtEqState() : '',
+        q: window.__mrtQualityNow ? window.__mrtQualityNow() : '',
         vid: (location.href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || '',
         title: (document.title || '').replace(/ - YouTube$/, '')
       });
@@ -231,27 +232,41 @@ const fillPlayerJs = r'''
       e.stopPropagation();
     }
   }, true);
-  // Giữ cố định chất lượng hình: đổi kích thước (toàn màn hình / thu nhỏ) không làm YouTube
-  // đổi chất lượng → không tải lại luồng → âm thanh không bị giật.
-  var lockedFor = '';
-  function lockQuality() {
+  // Tiết kiệm pin: giới hạn chất lượng hình (giải mã video + tải mạng là phần tốn pin nhất).
+  // 'tiny' = 144p (chỉ nghe / tắt màn hình), 'large' = 480p (điện thoại), 'auto' = để YouTube tự chọn.
+  var Q = ['tiny', 'small', 'medium', 'large', 'hd720', 'hd1080', 'hd1440', 'hd2160', 'highres'];
+  var qWant = 'auto', qDone = '', qAt = 0;
+  function applyQuality() {
     try {
       var mp = document.getElementById('movie_player');
       var vid = (location.href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || '';
-      if (!mp || !vid || lockedFor === vid || !mp.getAvailableQualityLevels) return;
-      var q = mp.getAvailableQualityLevels() || [];
-      var want = ['hd720', 'large', 'medium'].filter(function (x) { return q.indexOf(x) >= 0; })[0];
-      if (!want) return;
-      if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange(want, want);
-      if (mp.setPlaybackQuality) mp.setPlaybackQuality(want);
-      lockedFor = vid;
+      if (!mp || !vid || !mp.getAvailableQualityLevels || document.querySelector('.ad-showing')) return;
+      var key = vid + ':' + qWant;
+      if (qDone === key || Date.now() - qAt < 4000) return;
+      var av = mp.getAvailableQualityLevels() || [];
+      if (!av.length) return;
+      qAt = Date.now();
+      if (qWant === 'auto') {
+        if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange('auto', 'auto');
+        qDone = key;
+        return;
+      }
+      var lim = Q.indexOf(qWant), pick = null;
+      av.forEach(function (x) { var i = Q.indexOf(x); if (i >= 0 && i <= lim && (pick === null || i > Q.indexOf(pick))) pick = x; });
+      if (!pick) pick = av[av.length - 1];
+      if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange(pick, pick);
+      if (mp.setPlaybackQuality) mp.setPlaybackQuality(pick);
+      if (!mp.getPlaybackQuality || mp.getPlaybackQuality() === pick) qDone = key;
     } catch (x) {}
   }
+  window.__mrtQuality = function (q) { if (q !== qWant) { qWant = q; qAt = 0; } applyQuality(); };
+  window.__mrtQualityNow = function () { try { return document.getElementById('movie_player').getPlaybackQuality(); } catch (x) { return ''; } };
   var last = '';
   setInterval(function () {
     add();
     var size = innerWidth + 'x' + innerHeight;
     if (size !== last) { last = size; window.dispatchEvent(new Event('resize')); }
+    applyQuality();
   }, 1000);
 })();
 ''';

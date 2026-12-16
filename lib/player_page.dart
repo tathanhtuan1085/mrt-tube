@@ -3,7 +3,6 @@ import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:media_kit/media_kit.dart';
@@ -43,6 +42,7 @@ class _PlayerPageState extends State<PlayerPage> {
   final _played = <String>{};
   late bool _fav = Store.isFavorite(widget.item.id);
   bool _eqAuto = Store.eqAuto;
+  bool _audioOnly = Store.audioOnly;
 
   /// Vị trí bắt đầu phát của bài hiện tại (nghe tiếp chỗ đang dừng / đổi chế độ phát).
   Duration? _startAt;
@@ -460,6 +460,8 @@ class _PlayerPageState extends State<PlayerPage> {
             eq: _eq,
             autoplay: _autoPlay,
             box: _box,
+            audioOnly: _audioOnly,
+            phone: size.shortestSide < 600,
           )
         : NativePlayer(
             key: ValueKey('native${_item.id}'),
@@ -523,6 +525,17 @@ class _PlayerPageState extends State<PlayerPage> {
                 avatar: const Icon(Icons.skip_next, size: 18),
                 label: const Text('Bài tiếp'),
                 onPressed: _related.isEmpty && (widget.queue?.isEmpty ?? true) ? null : _playNext,
+              ),
+              FilterChip(
+                avatar: const Icon(Icons.headphones, size: 18),
+                label: const Text('Chỉ nghe (đỡ tốn pin)'),
+                selected: _audioOnly,
+                onSelected: _mode == PlayMode.hd
+                    ? (v) {
+                        Store.audioOnly = v;
+                        setState(() => _audioOnly = v);
+                      }
+                    : null,
               ),
               FilterChip(
                 avatar: const Icon(Icons.equalizer, size: 18),
@@ -640,6 +653,34 @@ class _PlayerPageState extends State<PlayerPage> {
                       excluding: full,
                       child: _SeekBar(ctl: _seek, onSeekBy: _seekBy, onTouch: _showCtrl, onToggle: _togglePlay),
                     ),
+                  ),
+                ),
+              ),
+            // Chỉ nghe: che hình (video chạy 144p), hiện ảnh bìa bài hát.
+            if (_mode == PlayMode.hd && _audioOnly)
+              Positioned(
+                left: 0,
+                top: 0,
+                width: full ? w : pw,
+                height: full ? h : phNormal,
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: Stack(fit: StackFit.expand, children: [
+                      Opacity(
+                        opacity: 0.45,
+                        child: Image.network('https://i.ytimg.com/vi/${_item.id}/hqdefault.jpg',
+                            fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox()),
+                      ),
+                      const Align(
+                        alignment: Alignment(0, -0.75),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.headphones, color: Colors.white70, size: 18),
+                          SizedBox(width: 6),
+                          Text('Chỉ nghe — tiết kiệm pin', style: TextStyle(color: Colors.white70)),
+                        ]),
+                      ),
+                    ]),
                   ),
                 ),
               ),
@@ -778,8 +819,14 @@ class WebPlayer extends StatefulWidget {
   final bool autoplay;
   final Size? box;
   final bool portrait;
+
+  /// Chỉ nghe: hình 144p cho đỡ tốn pin. [phone]: điện thoại → tối đa 480p (khung nhỏ, không cần nét hơn).
+  final bool audioOnly;
+  final bool phone;
   const WebPlayer({
     this.portrait = false,
+    this.audioOnly = false,
+    this.phone = false,
     this.autoplay = true,
     this.box,
     super.key,
@@ -797,24 +844,22 @@ class WebPlayer extends StatefulWidget {
   State<WebPlayer> createState() => _WebPlayerState();
 }
 
-/// Đếm khung hình Flutter vẽ (chẩn đoán giật tiếng).
-class _FrameCount {
-  static int _n = 0;
-  static bool _on = false;
-  static void start() {
-    if (_on) return;
-    _on = true;
-    SchedulerBinding.instance.addTimingsCallback((t) => _n += t.length);
-  }
-  static int take() {
-    final n = _n;
-    _n = 0;
-    return n;
-  }
-}
-
-class _WebPlayerState extends State<WebPlayer> {
+class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
   int _diagTick = 0;
+  bool _bg = false; // app đang ở nền / tắt màn hình
+  String _qSent = '';
+  String get _quality => _bg || widget.audioOnly ? 'tiny' : widget.phone ? 'large' : 'auto';
+  void _sendQuality() {
+    _qSent = _quality;
+    _web?.evaluateJavascript(source: "window.__mrtQuality && __mrtQuality('$_qSent')");
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _bg = state != AppLifecycleState.resumed && state != AppLifecycleState.inactive;
+    if (_qSent != _quality) _sendQuality();
+  }
+
   Size? _boxSent = const Size(-1, -1);
 
   void _sendBox() {
@@ -835,7 +880,7 @@ class _WebPlayerState extends State<WebPlayer> {
   @override
   void initState() {
     super.initState();
-    _FrameCount.start();
+    WidgetsBinding.instance.addObserver(this);
     widget.seek
       ?..seek = _target.seek
       ..play = _target.play
@@ -847,6 +892,7 @@ class _WebPlayerState extends State<WebPlayer> {
   void didUpdateWidget(WebPlayer old) {
     super.didUpdateWidget(old);
     if (old.box != widget.box) _sendBox();
+    if (_qSent != _quality) _sendQuality();
     if (old.title != widget.title) {
       BgAudio.attach(_target, id: widget.videoId, title: widget.title, artist: widget.channel);
     }
@@ -856,6 +902,7 @@ class _WebPlayerState extends State<WebPlayer> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     BgAudio.detach(_target);
     super.dispose();
   }
@@ -914,10 +961,11 @@ class _WebPlayerState extends State<WebPlayer> {
                 return null;
               }
               if (_boxSent != widget.box) _sendBox(); // trang vừa tải xong
+              if (_qSent != _quality || '${m['q']}' == '') _sendQuality();
               // Chẩn đoán giật: số khung hình app vẽ + số lần video phải chờ tải (mỗi ~10 giây).
               _diagTick++;
               if (_diagTick % 10 == 0) {
-                debugPrint('MRT diag frames=${_FrameCount.take()} waiting=${m['wt']} dropped=${m['dr']} '
+                debugPrint('MRT diag q=${m['q']} waiting=${m['wt']} dropped=${m['dr']} '
                     'pos=${m['pos']} playing=${m['playing']} eq=${m['eq']}');
               }
               // Đang chạy quảng cáo (chưa kịp bỏ qua): không tính vào thanh tua / vị trí nghe.

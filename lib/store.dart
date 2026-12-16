@@ -66,6 +66,10 @@ class Store {
   static bool get eqAuto => _p.getBool('eqAuto') ?? true;
   static set eqAuto(bool v) => _p.setBool('eqAuto', v);
 
+  /// Chỉ nghe (che hình, video 144p) cho đỡ tốn pin.
+  static bool get audioOnly => _p.getBool('audioOnly') ?? false;
+  static set audioOnly(bool v) => _p.setBool('audioOnly', v);
+
   /// Mức chỉnh âm: 0 Nhẹ, 1 Vừa, 2 Mạnh.
   static int get eqLevel => _p.getInt('eqLevel') ?? 1;
   static set eqLevel(int v) => _p.setInt('eqLevel', v);
