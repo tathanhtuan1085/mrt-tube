@@ -581,7 +581,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final body = LayoutBuilder(
       builder: (context, box) {
         final w = box.maxWidth, h = box.maxHeight;
-        final sideW = wide ? (w >= 1300 ? 440.0 : 360.0) : 0.0;
+        final sideW = wide ? (isTvLayout(context) ? 300.0 : w >= 1300 ? 440.0 : 360.0) : 0.0;
         final pw = w - sideW;
         final phNormal = (pw * 9 / 16).clamp(0.0, h * (wide ? 0.8 : 0.5));
         // HD: trang YouTube luôn to bằng cả vùng app (thu nhỏ trang làm YouTube tưởng máy xoay

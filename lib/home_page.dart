@@ -222,7 +222,9 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
-    final cols = width > 1400
+    final cols = isTvLayout(context)
+        ? 5
+        : width > 1400
         ? 4
         : width > 1000
         ? 3
@@ -295,7 +297,15 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         // Nút micro lớn, dễ bấm (điện thoại, TV).
-        floatingActionButton: Voice.supported
+        floatingActionButton: Voice.supported && isTvLayout(context)
+            ? FloatingActionButton(
+                tooltip: 'Nói để tìm',
+                backgroundColor: Colors.redAccent,
+                foregroundColor: Colors.white,
+                onPressed: _voice,
+                child: const Icon(Icons.mic, size: 30),
+              )
+            : Voice.supported
             ? FloatingActionButton.large(
                 tooltip: 'Nói để tìm',
                 backgroundColor: Colors.redAccent,
@@ -354,11 +364,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _section(String title, {Widget? trailing}) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
+    padding: isTvLayout(context) ? const EdgeInsets.fromLTRB(16, 8, 8, 0) : const EdgeInsets.fromLTRB(16, 16, 8, 4),
     child: Row(
       children: [
         Expanded(
-          child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          child: Text(title, style: TextStyle(fontSize: isTvLayout(context) ? 15 : 18, fontWeight: FontWeight.bold)),
         ),
         ?trailing,
       ],
@@ -367,20 +377,22 @@ class _HomePageState extends State<HomePage> {
 
   /// Một hàng video cuộn ngang (remote TV: trái/phải trong hàng, lên/xuống giữa các nhóm).
   Widget _row(List<VideoItem>? items, {bool autofocusFirst = false, bool asQueue = false, String? group}) {
+    final tv = isTvLayout(context);
+    final rowH = tv ? 158.0 : 232.0;
     if (items == null) {
-      return const SizedBox(height: 232, child: Center(child: CircularProgressIndicator()));
+      return SizedBox(height: rowH, child: const Center(child: CircularProgressIndicator()));
     }
     if (items.isEmpty) {
       return const SizedBox(height: 60, child: Center(child: Text('Không tải được, kiểm tra mạng.')));
     }
     return SizedBox(
-      height: 232,
+      height: rowH,
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 8),
         itemCount: items.length,
         itemBuilder: (_, i) => SizedBox(
-          width: 260,
+          width: tv ? 176 : 260,
           child: VideoCard(
             item: items[i],
             autofocus: autofocusFirst && i == 0,
@@ -444,13 +456,13 @@ class _HomePageState extends State<HomePage> {
         if (recent.isNotEmpty && _suggest.isNotEmpty) ...[_section('Gợi ý cho bạn'), _row(_suggest)],
         _section('ĐÀI VOV  (nghe trực tiếp)'),
         SizedBox(
-          height: 180,
+          height: isTvLayout(context) ? 110 : 180,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 8),
             children: [
               for (final st in Station.all)
-                SizedBox(width: 220, child: StationCard(s: st, onTap: () => _openRadio(st))),
+                SizedBox(width: isTvLayout(context) ? 170 : 220, child: StationCard(s: st, onTap: () => _openRadio(st))),
             ],
           ),
         ),

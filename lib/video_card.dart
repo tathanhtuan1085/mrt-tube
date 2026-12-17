@@ -1,6 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import 'yt_search.dart';
+
+/// TV (và máy Android màn hình rộng): bố cục gọn, chữ nhỏ hơn, nhiều bài trên màn hình hơn.
+bool isTvLayout(BuildContext context) => Platform.isAndroid && MediaQuery.sizeOf(context).width >= 900;
 
 /// Khung sáng khi được chọn bằng remote TV / bàn phím (phím mũi tên).
 class _FocusFrame extends StatefulWidget {
@@ -68,15 +73,22 @@ class VideoCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sub = [item.channel, item.views, item.published].where((s) => s.isNotEmpty).join(' • ');
+    final tv = isTvLayout(context);
     return _FocusFrame(
       onTap: onTap,
       autofocus: autofocus,
       builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         AspectRatio(aspectRatio: 16 / 9, child: _thumb(item)),
-        const SizedBox(height: 6),
-        Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+        SizedBox(height: tv ? 4 : 6),
+        Text(item.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: tv ? 12 : null, height: tv ? 1.2 : null)),
         const SizedBox(height: 2),
-        Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+        Text(sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: tv ? 10 : null)),
       ]),
     );
   }
@@ -90,20 +102,25 @@ class VideoTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tv = isTvLayout(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: EdgeInsets.symmetric(horizontal: tv ? 4 : 8, vertical: tv ? 0 : 2),
       child: _FocusFrame(
         onTap: onTap,
         builder: (_) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 150, child: AspectRatio(aspectRatio: 16 / 9, child: _thumb(item))),
-          const SizedBox(width: 10),
+          SizedBox(width: tv ? 104 : 150, child: AspectRatio(aspectRatio: 16 / 9, child: _thumb(item))),
+          SizedBox(width: tv ? 8 : 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(item.title,
-                  maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: tv ? 12 : null, height: tv ? 1.2 : null)),
               const SizedBox(height: 2),
               Text([item.channel, item.views].where((s) => s.isNotEmpty).join(' • '),
-                  maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+                  maxLines: tv ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: tv ? 10 : null)),
             ]),
           ),
         ]),

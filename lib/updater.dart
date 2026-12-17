@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 /// Phiên bản app đang chạy. tool/publish.ps1 tự ghi lại số này mỗi lần phát hành.
-const appVersion = '1.2.1';
+const appVersion = '1.2.2';
 
 /// Kho GitHub công khai chứa các bản phát hành.
 const updateRepo = 'tathanhtuan1085/mrt-tube';
@@ -79,12 +79,19 @@ class Updater {
         ),
       );
       if (ok != true || !context.mounted) return;
+      final file = await _download(context, asset['browser_download_url'].toString(), (asset['size'] as num?)?.toInt() ?? 0,
+          name: Platform.isWindows ? 'mrt-tube.zip' : 'mrt-tube.apk');
       if (Platform.isWindows) {
-        // Máy tính: mở trang tải về, giải nén đè lên thư mục cũ.
-        await Process.start('rundll32', ['url.dll,FileProtocolHandler', j['html_url'].toString()]);
+        if (file == null) {
+          if (context.mounted) say('Tải bản mới bị lỗi, thử lại sau nhé.');
+          return;
+        }
+        if (!await _installWindows(file)) {
+          // Không tự cài được → mở trang tải về như cũ.
+          await Process.start('rundll32', ['url.dll,FileProtocolHandler', j['html_url'].toString()]);
+        }
         return;
       }
-      final file = await _download(context, asset['browser_download_url'].toString(), (asset['size'] as num?)?.toInt() ?? 0);
       if (file == null) {
         if (context.mounted) say('Tải bản mới bị lỗi, thử lại sau nhé.');
         return;
@@ -102,8 +109,37 @@ class Updater {
     }
   }
 
+  /// Máy tính: giải nén bản mới, chạy script chờ app tắt → chép đè vào thư mục app → mở lại.
+  static Future<bool> _installWindows(File zip) async {
+    try {
+      final appDir = File(Platform.resolvedExecutable).parent.path;
+      final work = Directory('${zip.parent.path}\\new');
+      if (await work.exists()) await work.delete(recursive: true);
+      final ps1 = File('${zip.parent.path}\\update.ps1');
+      String q(String s) => "'${s.replaceAll("'", "''")}'";
+      await ps1.writeAsString('''
+\$ErrorActionPreference = 'Stop'
+try {
+  Wait-Process -Id $pid -Timeout 30 -ErrorAction SilentlyContinue
+  Get-Process MrTTube -ErrorAction SilentlyContinue | Stop-Process -Force
+  Expand-Archive -LiteralPath ${q(zip.path)} -DestinationPath ${q(work.path)} -Force
+  Copy-Item -Path (Join-Path ${q(work.path)} 'MrT Tube\\*') -Destination ${q(appDir)} -Recurse -Force
+} catch {}
+Start-Process ${q(Platform.resolvedExecutable)} -WorkingDirectory ${q(appDir)}
+''');
+      await Process.start(
+        'powershell',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1.path],
+        mode: ProcessStartMode.detached,
+      );
+      exit(0);
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Tải tệp, hiện thanh tiến trình. Trả về null nếu lỗi / huỷ.
-  static Future<File?> _download(BuildContext context, String url, int size) async {
+  static Future<File?> _download(BuildContext context, String url, int size, {String name = 'mrt-tube.apk'}) async {
     final progress = ValueNotifier<double?>(null);
     var cancelled = false;
     final nav = Navigator.of(context);
@@ -135,7 +171,7 @@ class Updater {
     try {
       final dir = Directory('${(await getTemporaryDirectory()).path}/updates');
       await dir.create(recursive: true);
-      final file = File('${dir.path}/mrt-tube.apk');
+      final file = File('${dir.path}/$name');
       final resp = await client.send(http.Request('GET', Uri.parse(url))..headers['User-Agent'] = 'MrT-Tube');
       if (resp.statusCode != 200) return null;
       final total = resp.contentLength ?? size;

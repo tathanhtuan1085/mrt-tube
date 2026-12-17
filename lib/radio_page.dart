@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'background.dart';
 import 'player_page.dart' show homeSignal;
+import 'video_card.dart' show isTvLayout;
 
 class Station {
   final String id;
@@ -33,6 +34,7 @@ class StationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tv = isTvLayout(context);
     return Card(
       color: s.color,
       clipBehavior: Clip.antiAlias,
@@ -40,14 +42,18 @@ class StationCard extends StatelessWidget {
         onTap: onTap,
         focusColor: Colors.white24,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: EdgeInsets.all(tv ? 10 : 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Icon(Icons.radio, color: Colors.white, size: 40),
-              Text(s.name, style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.bold)),
-              Text(s.desc, maxLines: 2, style: const TextStyle(color: Colors.white70)),
+              Icon(Icons.radio, color: Colors.white, size: tv ? 24 : 40),
+              Text(s.name,
+                  style: TextStyle(color: Colors.white, fontSize: tv ? 22 : 30, fontWeight: FontWeight.bold)),
+              Text(s.desc,
+                  maxLines: tv ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.white70, fontSize: tv ? 11 : null)),
             ],
           ),
         ),
