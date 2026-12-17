@@ -74,6 +74,10 @@ class Store {
   static int get eqLevel => _p.getInt('eqLevel') ?? 1;
   static set eqLevel(int v) => _p.setInt('eqLevel', v);
 
+  /// Nghe qua loa ngoài có loa trầm (sub), ví dụ loa ô tô: giảm tăng trầm.
+  static bool get speakerCar => _p.getBool('speakerCar') ?? false;
+  static set speakerCar(bool v) => _p.setBool('speakerCar', v);
+
   /// Thể loại chọn tay (tên Genre); null = tự đoán theo tên bài.
   static String? get eqGenre => _p.getString('eqGenre');
   static set eqGenre(String? v) => v == null ? _p.remove('eqGenre') : _p.setString('eqGenre', v);

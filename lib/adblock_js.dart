@@ -297,9 +297,14 @@ const eqJs = r'''
     });
     // Bộ chặn đỉnh: tăng mạnh mà không bị rè / vỡ tiếng.
     lim = ctx.createDynamicsCompressor();
-    lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20;
-    lim.attack.value = 0.002; lim.release.value = 0.15;
+    // Chặn mềm, nhả chậm: tránh tiếng "phập phồng" theo nhịp trống khi trầm mạnh.
+    lim.threshold.value = -1.5; lim.knee.value = 6; lim.ratio.value = 12;
+    lim.attack.value = 0.005; lim.release.value = 0.3;
+    // Cắt phần siêu trầm (< 30 Hz): loa không phát ra nhạc, chỉ làm sub ù / bụp và kích bộ chặn.
+    var hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 30; hp.Q.value = 0.7;
     var n = src;
+    n.connect(hp); n = hp;
     n.connect(pre); n = pre;
     filters.forEach(function (b) { n.connect(b); n = b; });
     n.connect(lim); lim.connect(ctx.destination);
@@ -308,7 +313,7 @@ const eqJs = r'''
     if (!el || !want) return;
     var mx = 0;
     filters.forEach(function (b, i) { b.gain.value = want[i] || 0; if (want[i] > mx) mx = want[i]; });
-    pre.gain.value = Math.pow(10, -mx * 0.35 / 20); // chừa khoảng trống; phần đỉnh còn lại do bộ chặn lo
+    pre.gain.value = Math.pow(10, -mx * 0.5 / 20); // chừa khoảng trống; phần đỉnh còn lại do bộ chặn lo
   }
   function tick() {
     try {

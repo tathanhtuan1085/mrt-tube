@@ -22,9 +22,17 @@ class Eq {
   static const _mult = [1.0, 1.8, 2.6];
 
   /// Mức tăng/giảm (dB) của thể loại [g] ở mức [level] (0 Nhẹ, 1 Vừa, 2 Mạnh).
-  static List<double> gains(Genre g, int level) {
+  ///
+  /// [car]: loa ngoài có loa trầm (sub) như loa ô tô: sub đã đủ trầm, tăng thêm sẽ ù, bụp.
+  /// Khi đó gần như không tăng trầm, giảm dải 400 Hz (tiếng ù trong xe) cho gọn, rõ giọng.
+  static List<double> gains(Genre g, int level, {bool car = false}) {
     final m = _mult[level.clamp(0, 2)];
-    return [for (final x in presets[g]!) (x * m * 2).round() / 2];
+    final r = [for (final x in presets[g]!) (x * m * 2).round() / 2];
+    if (car) {
+      r[0] = ((r[0] * 0.25).clamp(0, 1.5) * 2).round() / 2;
+      r[1] = -1.5;
+    }
+    return r;
   }
 
   static const names = <Genre, String>{
@@ -73,8 +81,9 @@ class Eq {
   /// Bộ lọc mpv (chế độ Gốc). Giảm âm lượng chung theo mức tăng lớn nhất để không bị rè.
   static String mpvAf(List<double> g) {
     if (g.every((x) => x == 0)) return '';
-    final pre = -(g.reduce((a, b) => a > b ? a : b) * 0.45);
+    final pre = -(g.reduce((a, b) => a > b ? a : b) * 0.5);
     final f = [
+      'highpass=f=30', // bỏ phần siêu trầm loa không phát được, chỉ gây ù / bụp
       'bass=g=${g[0]}:f=${bands[0]}',
       for (var i = 1; i < 4; i++) 'equalizer=f=${bands[i]}:t=o:w=1.2:g=${g[i]}',
       'treble=g=${g[4]}:f=${bands[4]}',

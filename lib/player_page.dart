@@ -49,13 +49,14 @@ class _PlayerPageState extends State<PlayerPage> {
   DateTime _lastSave = DateTime(0);
 
   int _eqLevel = Store.eqLevel;
+  bool _car = Store.speakerCar;
   /// Thể loại chọn tay: chỉ cho bài đang nghe; sang bài khác lại tự đoán theo tên bài.
   Genre? _eqPick;
   // Nhóm trên trang chủ chỉ dùng để đoán cho bài mở đầu tiên; bài sau đoán theo tên bài.
   Genre get _guess =>
       Eq.detect(_item.title, hint: _item.id == widget.item.id || widget.queue != null ? Eq.fromGroup(widget.group) : null);
   Genre get _genre => _eqPick ?? _guess;
-  List<double> get _eq => _eqAuto ? Eq.gains(_genre, _eqLevel) : Eq.flat;
+  List<double> get _eq => _eqAuto ? Eq.gains(_genre, _eqLevel, car: _car) : Eq.flat;
 
   /// Bảng chỉnh âm: bật/tắt, chọn thể loại (hoặc tự đoán), mức Nhẹ / Vừa / Mạnh.
   void _eqSheet() {
@@ -99,9 +100,20 @@ class _PlayerPageState extends State<PlayerPage> {
                 selected: {_eqLevel},
                 onSelectionChanged: _eqAuto ? (s) => upd(() => Store.eqLevel = _eqLevel = s.first) : null,
               ),
+              const SizedBox(height: 16),
+              const Text('Nghe bằng', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 8),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Điện thoại / tai nghe')),
+                  ButtonSegment(value: true, label: Text('Loa xe / có sub')),
+                ],
+                selected: {_car},
+                onSelectionChanged: (s) => upd(() => Store.speakerCar = _car = s.first),
+              ),
               const SizedBox(height: 8),
               Text('Chọn tay chỉ áp dụng cho bài đang nghe; bài sau lại tự động theo nhạc.\n'
-                  'Nghe bằng tai nghe / loa ngoài sẽ thấy rõ hơn loa điện thoại.',
+                  'Loa ô tô / loa có sub: chọn "Loa xe / có sub" để trầm gọn, không bị ù, bụp.',
                   style: Theme.of(ctx).textTheme.bodySmall),
             ]),
           ),
@@ -539,7 +551,7 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
               FilterChip(
                 avatar: const Icon(Icons.equalizer, size: 18),
-                label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]}${_eqPick == null ? '' : ' (chọn tay)'} · ${Eq.levelNames[_eqLevel]}' : 'Chỉnh âm: tắt'),
+                label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]}${_eqPick == null ? '' : ' (chọn tay)'} · ${Eq.levelNames[_eqLevel]}${_car ? ' · loa xe' : ''}' : 'Chỉnh âm: tắt'),
                 selected: _eqAuto,
                 showCheckmark: false,
                 onSelected: (_) => _eqSheet(),

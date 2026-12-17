@@ -32,8 +32,11 @@ void main() {
     expect(Eq.gains(Genre.edm, 0), Eq.presets[Genre.edm]);
     expect(Eq.gains(Genre.edm, 2)[0], 10.5); // Mạnh: trầm +10.5 dB
     final af = Eq.mpvAf(Eq.gains(Genre.edm, 1));
-    expect(af, startsWith('lavfi=[bass=g=7.0:f=120'));
-    expect(af, contains('volume=-3.1dB'));
+    expect(af, startsWith('lavfi=[highpass=f=30,bass=g=7.0:f=120'));
+    expect(af, contains('volume=-3.5dB'));
+    final car = Eq.gains(Genre.edm, 2, car: true); // loa xe có sub: trầm gọn
+    expect(car[0], 1.5);
+    expect(car[1], -1.5);
   });
 
   group('Lưu trên máy', () {
