@@ -540,7 +540,8 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
               FilterChip(
                 avatar: const Icon(Icons.headphones, size: 18),
-                label: const Text('Chỉ nghe (đỡ tốn pin)'),
+                label: const Text('Chỉ nghe'),
+                tooltip: 'Tắt hình cho đỡ tốn pin',
                 selected: _audioOnly,
                 onSelected: _mode == PlayMode.hd
                     ? (v) {
@@ -550,8 +551,9 @@ class _PlayerPageState extends State<PlayerPage> {
                     : null,
               ),
               FilterChip(
-                avatar: const Icon(Icons.equalizer, size: 18),
-                label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]}${_eqPick == null ? '' : ' (chọn tay)'} · ${Eq.levelNames[_eqLevel]}${_car ? ' · loa xe' : ''}' : 'Chỉnh âm: tắt'),
+                // Biểu tượng ô tô = đang ở chế độ loa xe / có sub. Chữ ngắn để vừa một hàng.
+                avatar: Icon(_car ? Icons.directions_car : Icons.equalizer, size: 18),
+                label: Text(_eqAuto ? 'Âm thanh: ${Eq.names[_genre]}${_eqPick == null ? '' : ' (tay)'} · ${Eq.levelNames[_eqLevel]}' : 'Chỉnh âm: tắt'),
                 selected: _eqAuto,
                 showCheckmark: false,
                 onSelected: (_) => _eqSheet(),
