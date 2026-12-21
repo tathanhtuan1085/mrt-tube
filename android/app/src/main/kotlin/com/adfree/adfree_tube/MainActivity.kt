@@ -31,6 +31,8 @@ class MainActivity : AudioServiceActivity() {
             if (call.method == "install") result.success(installApk(call.argument<String>("path")!!))
             else result.notImplemented()
         }
+        val focus = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mrt/focus")
+        AudioFocus.onCall = { focus.invokeMethod("call", it) }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mrt/voice")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {

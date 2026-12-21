@@ -651,25 +651,6 @@ class _PlayerPageState extends State<PlayerPage> {
               Positioned.fill(
                 child: Offstage(offstage: full, child: ExcludeFocus(excluding: full, child: normal)),
               ),
-            // Thanh tua (chế độ HD; chế độ Gốc đã có thanh tua riêng).
-            if (_mode == PlayMode.hd)
-              Positioned(
-                left: 0,
-                width: full ? w : pw,
-                top: (full ? h : phNormal) - 56,
-                height: 56,
-                child: IgnorePointer(
-                  ignoring: !_ctrl,
-                  child: AnimatedOpacity(
-                    opacity: _ctrl ? 1 : 0,
-                    duration: const Duration(milliseconds: 300),
-                    child: ExcludeFocus(
-                      excluding: full,
-                      child: _SeekBar(ctl: _seek, onSeekBy: _seekBy, onTouch: _showCtrl, onToggle: _togglePlay),
-                    ),
-                  ),
-                ),
-              ),
             // Chỉ nghe: che hình (video chạy 144p), hiện ảnh bìa bài hát.
             if (_mode == PlayMode.hd && _audioOnly)
               Positioned(
@@ -695,6 +676,25 @@ class _PlayerPageState extends State<PlayerPage> {
                         ]),
                       ),
                     ]),
+                  ),
+                ),
+              ),
+            // Thanh tua (chế độ HD; chế độ Gốc đã có thanh tua riêng).
+            if (_mode == PlayMode.hd)
+              Positioned(
+                left: 0,
+                width: full ? w : pw,
+                top: (full ? h : phNormal) - 56,
+                height: 56,
+                child: IgnorePointer(
+                  ignoring: full && !_ctrl,
+                  child: AnimatedOpacity(
+                    opacity: !full || _ctrl ? 1 : 0, // màn hình thường: luôn hiện
+                    duration: const Duration(milliseconds: 300),
+                    child: ExcludeFocus(
+                      excluding: full,
+                      child: _SeekBar(ctl: _seek, onSeekBy: _seekBy, onTouch: _showCtrl, onToggle: _togglePlay),
+                    ),
                   ),
                 ),
               ),
@@ -741,6 +741,21 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
               ),
+            // Bấm đúp mép trái / phải của video: lùi / tới 10 giây (như YouTube).
+            if (_mode == PlayMode.hd)
+              for (final right in const [false, true])
+                Positioned(
+                  left: right ? (full ? w : pw) * 0.7 : 0,
+                  top: 0,
+                  width: (full ? w : pw) * 0.3,
+                  height: ((full ? h : phNormal) - 56).clamp(0.0, double.infinity),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    excludeFromSemantics: true,
+                    onTap: _togglePlay,
+                    onDoubleTap: () => _seekBy(right ? 10 : -10),
+                  ),
+                ),
           ],
         );
       },
@@ -979,7 +994,7 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
               // Chẩn đoán giật: số khung hình app vẽ + số lần video phải chờ tải (mỗi ~10 giây).
               _diagTick++;
               if (_diagTick % 10 == 0) {
-                debugPrint('MRT diag q=${m['q']} waiting=${m['wt']} dropped=${m['dr']} '
+                debugPrint('MRT diag q=${m['q']} waiting=${m['wt']} cut=${m['cut']} dropped=${m['dr']} '
                     'pos=${m['pos']} playing=${m['playing']} eq=${m['eq']}');
               }
               // Đang chạy quảng cáo (chưa kịp bỏ qua): không tính vào thanh tua / vị trí nghe.
@@ -1219,7 +1234,7 @@ class _SeekBarState extends State<_SeekBar> {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.only(right: 60), // chừa nút toàn màn hình
+        padding: const EdgeInsets.only(right: 4),
         child: ValueListenableBuilder<(Duration, Duration)>(
           valueListenable: widget.ctl.progress,
           builder: (context, v, _) {

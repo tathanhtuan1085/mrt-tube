@@ -125,7 +125,7 @@ const backgroundJs = r'''
     document.addEventListener(t, function (e) { e.stopImmediatePropagation(); }, true);
   });
 
-  var userPaused = false, lastUser = 0;
+  var userPaused = false, lastUser = 0, lastBack = 0;
   // Mở bài không tự phát: giữ dừng tới khi người dùng bấm Play.
   var hold = !!window.__mrtNoAuto;
   // Chỉ tính thao tác thật của người dùng (bỏ qua các click do script tự bấm: nút bật tiếng, bỏ qua QC).
@@ -149,6 +149,16 @@ const backgroundJs = r'''
       });
       v.addEventListener('pause', function () {
         if (Date.now() - lastUser < 1500) userPaused = true;
+        // Bị hệ thống dừng (tiếng xi nhan, thông báo) → phát lại ngay, không đợi vòng kiểm tra 1 giây.
+        if (userPaused || hold || v.ended || v.seeking) return;
+        window.__mrtCut = (window.__mrtCut || 0) + 1; // số lần bị dừng ngoài ý muốn (chẩn đoán)
+        if (Date.now() - lastBack < 400) return;
+        lastBack = Date.now();
+        setTimeout(function () {
+          if (!v.paused || userPaused || hold || v.ended || document.querySelector('.ad-showing')) return;
+          var p = v.play();
+          if (p && p.catch) p.catch(function () {});
+        }, 30);
       });
       v.addEventListener('waiting', function () { window.__mrtWaiting = (window.__mrtWaiting || 0) + 1; });
       v.addEventListener('play', function () {
@@ -183,7 +193,7 @@ const backgroundJs = r'''
       window.flutter_inappwebview.callHandler('state', {
         playing: !v.paused, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0,
         ended: !!v.ended && !ad, ad: !!ad,
-        wt: window.__mrtWaiting || 0,
+        wt: window.__mrtWaiting || 0, cut: window.__mrtCut || 0,
         dr: (v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : -1),
         eq: window.__mrtEqState ? window.__mrtEqState() : '',
         q: window.__mrtQualityNow ? window.__mrtQualityNow() : '',

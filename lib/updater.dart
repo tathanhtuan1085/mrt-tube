@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 /// Phiên bản app đang chạy. tool/publish.ps1 tự ghi lại số này mỗi lần phát hành.
-const appVersion = '1.2.4';
+const appVersion = '1.2.5';
 
 /// Kho GitHub công khai chứa các bản phát hành.
 const updateRepo = 'tathanhtuan1085/mrt-tube';

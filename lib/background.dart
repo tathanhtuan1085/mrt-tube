@@ -1,11 +1,12 @@
 // Phát nền trên Android: dịch vụ foreground + thông báo điều khiển (màn hình khoá, tai nghe,
 // nút trên vô-lăng/màn hình ô tô qua Bluetooth). Giữ app sống khi tắt màn hình / mở app khác.
 //
-// Không xin "audio focus" → khi app khác phát âm thanh ngắn (chỉ đường, âm xi-nhan, thông báo)
-// nhạc vẫn chạy (hệ thống chỉ giảm âm lượng), không bị dừng như YouTube.
+// Khi nơi khác phát âm thanh ngắn (chỉ đường, âm xi-nhan, thông báo) nhạc vẫn chạy, không bị
+// dừng như YouTube: xem AudioFocus.kt.
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/services.dart';
 
 /// Thứ đang phát (trình phát gốc hoặc WebView) đăng ký các hàm điều khiển vào đây.
 class PlaybackTarget {
@@ -39,6 +40,19 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
     } catch (_) {
       _instance = null;
     }
+    // Cuộc gọi đến → tạm dừng, gọi xong → phát tiếp (xem AudioFocus.kt).
+    var resume = false;
+    const MethodChannel('mrt/focus').setMethodCallHandler((c) async {
+      final h = _instance;
+      if (h == null || c.method != 'call') return;
+      if (c.arguments == true) {
+        resume = h.playbackState.value.playing;
+        if (resume) await h.pause();
+      } else if (resume) {
+        resume = false;
+        await h.play();
+      }
+    });
   }
 
   /// Gắn trình phát hiện tại và hiện thông báo.
