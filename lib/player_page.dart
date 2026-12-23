@@ -875,7 +875,7 @@ class WebPlayer extends StatefulWidget {
 
 class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
   int _diagTick = 0;
-  bool _bg = false; // app đang ở nền / tắt màn hình
+  bool _bg = false; // app ở nền / tắt màn hình đã lâu
   String _qSent = '';
   String get _quality => _bg || widget.audioOnly ? 'tiny' : widget.phone ? 'large' : 'auto';
   void _sendQuality() {
@@ -883,9 +883,25 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
     _web?.evaluateJavascript(source: "window.__mrtQuality && __mrtQuality('$_qSent')");
   }
 
+  Timer? _bgTimer;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _bg = state != AppLifecycleState.resumed && state != AppLifecycleState.inactive;
+    final away = state != AppLifecycleState.resumed && state != AppLifecycleState.inactive;
+    if (!away) {
+      _bgTimer?.cancel();
+      _bgTimer = null;
+      _setBg(false);
+    } else {
+      // Đổi chất lượng làm YouTube tải lại (khựng 1-2 giây) → chỉ đổi khi app bị che LÂU.
+      // Che thoáng qua (camera xi nhan / camera lùi trên xe, cuộc gọi, thông báo) thì giữ nguyên.
+      _bgTimer ??= Timer(const Duration(minutes: 2), () => _setBg(true));
+    }
+  }
+
+  void _setBg(bool v) {
+    if (!mounted) return;
+    _bg = v;
     if (_qSent != _quality) _sendQuality();
   }
 
@@ -931,6 +947,7 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _bgTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     BgAudio.detach(_target);
     super.dispose();
@@ -994,7 +1011,7 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
               // Chẩn đoán giật: số khung hình app vẽ + số lần video phải chờ tải (mỗi ~10 giây).
               _diagTick++;
               if (_diagTick % 10 == 0) {
-                debugPrint('MRT diag q=${m['q']} waiting=${m['wt']} cut=${m['cut']} dropped=${m['dr']} '
+                debugPrint('MRT diag q=${m['q']} waiting=${m['wt']} stall=${m['st']}ms cut=${m['cut']} dropped=${m['dr']} '
                     'pos=${m['pos']} playing=${m['playing']} eq=${m['eq']}');
               }
               // Đang chạy quảng cáo (chưa kịp bỏ qua): không tính vào thanh tua / vị trí nghe.

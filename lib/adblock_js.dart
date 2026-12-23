@@ -160,7 +160,9 @@ const backgroundJs = r'''
           if (p && p.catch) p.catch(function () {});
         }, 30);
       });
-      v.addEventListener('waiting', function () { window.__mrtWaiting = (window.__mrtWaiting || 0) + 1; });
+      v.addEventListener('waiting', function () { window.__mrtWaiting = (window.__mrtWaiting || 0) + 1; v.__w = v.__w || Date.now(); });
+      // Tổng thời gian đứng chờ tải (chẩn đoán).
+      v.addEventListener('playing', function () { if (v.__w) { window.__mrtStall = (window.__mrtStall || 0) + Date.now() - v.__w; v.__w = 0; } });
       v.addEventListener('play', function () {
         // Mở bài không tự phát: dừng đúng MỘT lần lúc YouTube tự phát, sau đó coi như người
         // dùng đã bấm dừng (không giành giật phát/dừng với YouTube → không giật tiếng).
@@ -193,7 +195,7 @@ const backgroundJs = r'''
       window.flutter_inappwebview.callHandler('state', {
         playing: !v.paused, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0,
         ended: !!v.ended && !ad, ad: !!ad,
-        wt: window.__mrtWaiting || 0, cut: window.__mrtCut || 0,
+        wt: window.__mrtWaiting || 0, st: window.__mrtStall || 0, cut: window.__mrtCut || 0,
         dr: (v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : -1),
         eq: window.__mrtEqState ? window.__mrtEqState() : '',
         q: window.__mrtQualityNow ? window.__mrtQualityNow() : '',
@@ -245,7 +247,7 @@ const fillPlayerJs = r'''
   // Tiết kiệm pin: giới hạn chất lượng hình (giải mã video + tải mạng là phần tốn pin nhất).
   // 'tiny' = 144p (chỉ nghe / tắt màn hình), 'large' = 480p (điện thoại), 'auto' = để YouTube tự chọn.
   var Q = ['tiny', 'small', 'medium', 'large', 'hd720', 'hd1080', 'hd1440', 'hd2160', 'highres'];
-  var qWant = 'auto', qDone = '', qAt = 0;
+  var qWant = 'auto', qDone = '', qAt = 0, qTry = 0, qKey = '';
   function applyQuality() {
     try {
       var mp = document.getElementById('movie_player');
@@ -256,6 +258,7 @@ const fillPlayerJs = r'''
       var av = mp.getAvailableQualityLevels() || [];
       if (!av.length) return;
       qAt = Date.now();
+      if (qKey !== key) { qKey = key; qTry = 0; }
       if (qWant === 'auto') {
         if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange('auto', 'auto');
         qDone = key;
@@ -266,7 +269,8 @@ const fillPlayerJs = r'''
       if (!pick) pick = av[av.length - 1];
       if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange(pick, pick);
       if (mp.setPlaybackQuality) mp.setPlaybackQuality(pick);
-      if (!mp.getPlaybackQuality || mp.getPlaybackQuality() === pick) qDone = key;
+      // Mạng yếu: YouTube không lên được mức muốn → thử 3 lần rồi thôi, ép mãi sẽ khựng tiếng.
+      if (++qTry >= 3 || !mp.getPlaybackQuality || mp.getPlaybackQuality() === pick) qDone = key;
     } catch (x) {}
   }
   window.__mrtQuality = function (q) { if (q !== qWant) { qWant = q; qAt = 0; } applyQuality(); };
