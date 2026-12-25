@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'diag.dart';
+import 'voice_fix.dart';
+
 class Voice {
   static const _ch = MethodChannel('mrt/voice');
   static bool get supported => Platform.isAndroid;
@@ -29,10 +32,14 @@ class Voice {
   }
 
   static final _endWord = RegExp(
-    r'[\s,.!?]+(?:ok|oke|okê|okay|okey|o\.?\s?k\.?|ô[\s-]?kê|go|gô|gâu|tìm(?:\s+(?:đi|kiếm|nhé|nha|giúp))?)[\s,.!?]*$',
+    r'[\s,.!?]+(?:ok|oke|okê|okay|okey|o\.?\s?k\.?|ô[\s-]?kê|go|gô|gâu|(?:tìm|dìm|gìm|rìm|đìm|kìm|tiềm)(?:\s+(?:đi|kiếm|nhé|nha|giúp))?)[\s,.!?]*$',
     caseSensitive: false,
     unicode: true,
   );
+
+  /// "tìm" cũng hay bị nghe thành chữ có thể nằm trong tên bài ("trái tim") → chỉ thử bỏ, rồi để
+  /// VoiceFix đối chiếu câu nào có thật.
+  static final _maybeEnd = RegExp(r'\s+(?:tim|chìm|tin|kim|tiền|tình|gâu|gồ|cồ)$', caseSensitive: false, unicode: true);
 
   /// Bỏ chữ kết thúc "TÌM" / "OK" / "GO" ở cuối câu. Trả về null nếu câu chưa có chữ kết thúc.
   static String? stripEndWord(String s) {
@@ -49,8 +56,9 @@ class Voice {
     unicode: true,
   );
   // Tiếng đệm / tiếng ồn hay bị nhận thành chữ.
+  // Chỉ bỏ ở đầu / cuối câu: giữa câu có thể là chữ của tên bài ("À ơi", "Ơ kìa").
   static final _filler = RegExp(
-    r'(?<![\p{L}])(?:ừm|ừ|ờm|ờ|ơ|à|ạ|hmm|hm|uh|um|ừ thì|thì là)(?![\p{L}])',
+    r'^(?:(?:ừ thì|ừm|ừ|ờm|ờ|à(?! ơi)|hmm|hm|uh|um)(?![\p{L}])\s*)+|(?:\s+(?:ừm|ừ|ờm|ờ|ơ|à|ạ|hmm|hm|uh|um))+$',
     caseSensitive: false,
     unicode: true,
   );
@@ -67,7 +75,7 @@ class Voice {
   /// Làm sạch câu nói: bỏ câu lệnh đầu câu, tiếng đệm, dấu câu; sửa từ hay nghe sai.
   static String clean(String s) {
     var t = s.replaceAll(RegExp(r'[,.!?;:"“”]+'), ' ');
-    t = t.replaceAll(_filler, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    t = t.replaceAll(RegExp(r'\s+'), ' ').trim().replaceAll(_filler, '').trim();
     t = t.replaceFirst(_lead, '').trim();
     _fix.forEach((k, v) => t = t.replaceAll(k, v));
     // Chỉ còn 1 ký tự (tiếng ồn) → coi như chưa nghe được gì.
@@ -76,11 +84,16 @@ class Voice {
 
   static bool _finish = false;
 
-  /// Nút "Tìm ngay": dừng nghe và tìm với những gì đã nghe được.
+  /// Nút "Tìm ngay" / nói chữ kết thúc: ngừng thu âm nhưng CHỜ máy chốt câu cuối (đúng hơn chữ
+  /// hiện tạm nhiều). Quá 2 giây chưa chốt thì dùng chữ đang hiện.
   static void finishNow() {
+    if (_finish) return;
     _finish = true;
-    _ch.invokeMethod('cancel');
+    _ch.invokeMethod('stop');
+    _stopTimer = Timer(const Duration(seconds: 2), () => _ch.invokeMethod('cancel'));
   }
+
+  static Timer? _stopTimer;
 
   /// Hiện hộp thoại "Đang nghe…", nghe tới khi có "OK"/"GO" ở cuối câu, bấm "Tìm ngay",
   /// hoặc im lặng. Trả về câu đã nói; null nếu không nghe rõ; '' nếu người dùng huỷ.
@@ -105,6 +118,10 @@ class Voice {
       // Chờ câu ổn định một chút: "gò công" có lúc hiện tạm thành "go".
       if (stripEndWord(partial.value) != null) {
         endTimer = Timer(const Duration(milliseconds: 700), finishNow);
+      } else if (partial.value.trim().split(RegExp(r'\s+')).length >= 2) {
+        // Xe ồn (máy nổ, điều hoà): máy tưởng vẫn đang nói nên không tự chốt câu.
+        // Chữ đứng yên 1,5 giây là đã nói xong.
+        endTimer = Timer(const Duration(milliseconds: 1500), finishNow);
       }
     }
 
@@ -114,21 +131,40 @@ class Voice {
         ready.value = false;
         level.value = 0;
         _prefix = heard;
-        final raw = (await _ch.invokeMethod<String>('listen') ?? '').trim();
+        // Các cách nghe được, câu đầu là câu máy tin nhất.
+        final all = [
+          for (final s in await _ch.invokeListMethod<String>('listen') ?? const <String>[])
+            if (s.trim().isNotEmpty) '$heard ${s.trim()}'.trim(),
+        ];
+        _stopTimer?.cancel();
         if (cancelled) return '';
-        final text = raw.isNotEmpty ? '$heard $raw'.trim() : partial.value.trim();
-        final done = stripEndWord(text);
-        if (done != null) return done;
+        final text = all.isNotEmpty ? all.first : partial.value.trim();
+        // Bỏ chữ kết thúc + làm sạch từng cách nghe, rồi chọn câu đúng (sửa chữ đồng âm).
+        Future<String?> choose() async {
+          final c = [
+            for (final s in all.isEmpty ? [text] : all)
+              if ((stripEndWord(s) ?? clean(s)) case final t when t.isNotEmpty) t,
+          ];
+          if (c.isEmpty) return null;
+          final cut = clean(c.first.replaceFirst(_maybeEnd, ''));
+          if (cut.isNotEmpty && cut != c.first) c.insert(1, cut);
+          Diag.add('Giọng nói: ${c.join(' | ')}');
+          final r = await VoiceFix.best(c);
+          return cancelled ? '' : r;
+        }
+
+        if (stripEndWord(text) != null) return await choose();
         // ready = false: đã dùng hộp thoại của Google (tự kết thúc) → không nghe lại.
-        if (_finish || !ready.value || text == heard) {
-          final c = clean(text);
-          return c.isEmpty ? null : c;
+        // Từ 2 chữ trở lên rồi ngừng nói → tìm luôn, không bắt chờ thêm một lượt nghe nữa.
+        if (_finish || !ready.value || text == heard || text.split(RegExp(r'\s+')).length >= 2) {
+          return await choose();
         }
         heard = text;
         partial.value = text;
       }
     } finally {
       endTimer?.cancel();
+      _stopTimer?.cancel();
       partial.removeListener(onPartial);
       if (open) {
         open = false;

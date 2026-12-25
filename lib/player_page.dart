@@ -11,6 +11,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import 'adblock_js.dart';
 import 'background.dart';
+import 'diag.dart';
 import 'eq.dart';
 import 'store.dart';
 import 'streams.dart';
@@ -63,6 +64,7 @@ class _PlayerPageState extends State<PlayerPage> {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true, // màn hình thấp (ô tô): cuộn được, không bị cắt mất phần dưới
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
         void upd(VoidCallback f) {
           setState(f);
@@ -82,10 +84,18 @@ class _PlayerPageState extends State<PlayerPage> {
         }
 
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Kiểu âm thanh', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              Row(children: [
+                const Expanded(
+                    child: Text('Kiểu âm thanh', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                TextButton.icon(
+                  icon: const Icon(Icons.receipt_long, size: 18),
+                  label: const Text('Nhật ký lỗi'),
+                  onPressed: () => Diag.show(ctx),
+                ),
+              ]),
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 4, children: [
                 pick('Tự động (${Eq.names[_guess]})', null),
@@ -875,10 +885,11 @@ class WebPlayer extends StatefulWidget {
 
 class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
   int _diagTick = 0;
-  bool _bg = false; // app ở nền / tắt màn hình đã lâu
+  bool _bg = false; // tắt màn hình đã lâu
   String _qSent = '';
   String get _quality => _bg || widget.audioOnly ? 'tiny' : widget.phone ? 'large' : 'auto';
   void _sendQuality() {
+    if (_qSent != _quality) Diag.add('Đặt hình: $_quality');
     _qSent = _quality;
     _web?.evaluateJavascript(source: "window.__mrtQuality && __mrtQuality('$_qSent')");
   }
@@ -888,14 +899,20 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final away = state != AppLifecycleState.resumed && state != AppLifecycleState.inactive;
+    Diag.add('App: ${state.name}');
     if (!away) {
       _bgTimer?.cancel();
       _bgTimer = null;
       _setBg(false);
     } else {
-      // Đổi chất lượng làm YouTube tải lại (khựng 1-2 giây) → chỉ đổi khi app bị che LÂU.
-      // Che thoáng qua (camera xi nhan / camera lùi trên xe, cuộc gọi, thông báo) thì giữ nguyên.
-      _bgTimer ??= Timer(const Duration(minutes: 2), () => _setBg(true));
+      // Đổi chất lượng làm YouTube tải lại (khựng vài giây) → chỉ đổi khi TẮT MÀN HÌNH đã lâu.
+      // Bị app khác che (camera xi nhan / camera lùi trên xe, bản đồ) dù bao lâu cũng giữ nguyên.
+      _bgTimer ??= Timer.periodic(const Duration(minutes: 2), (t) async {
+        final on = await BgAudio.screenOn();
+        if (on || !t.isActive) return;
+        t.cancel();
+        _setBg(true);
+      });
     }
   }
 
@@ -1008,6 +1025,7 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
               }
               if (_boxSent != widget.box) _sendBox(); // trang vừa tải xong
               if (_qSent != _quality || '${m['q']}' == '') _sendQuality();
+              Diag.tick(m);
               // Chẩn đoán giật: số khung hình app vẽ + số lần video phải chờ tải (mỗi ~10 giây).
               _diagTick++;
               if (_diagTick % 10 == 0) {

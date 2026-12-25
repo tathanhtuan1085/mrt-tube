@@ -1,3 +1,4 @@
+import 'package:adfree_tube/diag.dart';
 import 'package:adfree_tube/eq.dart';
 import 'package:adfree_tube/store.dart';
 import 'package:adfree_tube/yt_search.dart';
@@ -5,6 +6,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('Nhật ký lỗi nhận ra lúc nhạc khựng', () {
+    final t = DateTime(2026);
+    Map s(double pos, {bool playing = true}) => {'pos': pos, 'playing': playing, 'q': 'large', 'vid': 'a', 'buf': 0};
+    void at(int sec, double pos) => Diag.tick(s(pos), now: t.add(Duration(seconds: sec)));
+    at(0, 0);
+    at(1, 1);
+    expect(Diag.lines, isEmpty);
+    at(2, 1);
+    at(3, 1);
+    at(4, 2);
+    expect(Diag.lines.length, 2);
+    expect(Diag.lines[0], contains('KHỰNG'));
+    expect(Diag.lines[1], contains('Chạy lại'));
+  });
+
   group('Đoán thể loại', () {
     final cases = {
       'Liên Khúc Bolero Trữ Tình Hay Nhất 2024': Genre.bolero,

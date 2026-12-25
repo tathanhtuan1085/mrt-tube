@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
 
+import 'diag.dart';
+
 /// Thứ đang phát (trình phát gốc hoặc WebView) đăng ký các hàm điều khiển vào đây.
 class PlaybackTarget {
   final Future<void> Function() play;
@@ -43,8 +45,10 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
     // Cuộc gọi đến → tạm dừng, gọi xong → phát tiếp (xem AudioFocus.kt).
     var resume = false;
     const MethodChannel('mrt/focus').setMethodCallHandler((c) async {
+      if (c.method == 'log') Diag.add('${c.arguments}');
       final h = _instance;
       if (h == null || c.method != 'call') return;
+      Diag.add(c.arguments == true ? 'Cuộc gọi: tạm dừng' : 'Hết cuộc gọi: phát tiếp');
       if (c.arguments == true) {
         resume = h.playbackState.value.playing;
         if (resume) await h.pause();
@@ -53,6 +57,16 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
         await h.play();
       }
     });
+  }
+
+  /// Màn hình đang sáng? Không hỏi được thì coi như sáng.
+  static Future<bool> screenOn() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return await const MethodChannel('mrt/focus').invokeMethod<bool>('screenOn') ?? true;
+    } catch (_) {
+      return true;
+    }
   }
 
   /// Gắn trình phát hiện tại và hiện thông báo.
@@ -109,9 +123,17 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() async => _target?.play();
+  Future<void> play() async {
+    Diag.add('Nhận lệnh PHÁT (xe / tai nghe / thông báo)');
+    await _target?.play();
+  }
+
   @override
-  Future<void> pause() async => _target?.pause();
+  Future<void> pause() async {
+    Diag.add('Nhận lệnh DỪNG (xe / tai nghe / thông báo)');
+    await _target?.pause();
+  }
+
   @override
   Future<void> seek(Duration position) async => _target?.seek(position);
   @override
@@ -122,6 +144,7 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
   Future<void> skipToNext() async => onNext?.call();
   @override
   Future<void> stop() async {
+    Diag.add('Nhận lệnh TẮT (xe / thông báo)');
     await _target?.pause();
     await super.stop();
   }

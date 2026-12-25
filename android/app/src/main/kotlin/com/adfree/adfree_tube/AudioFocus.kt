@@ -29,6 +29,10 @@ object AudioFocus {
     /** Báo cho app: true = có cuộc gọi, tạm dừng; false = gọi xong, phát tiếp. */
     var onCall: ((Boolean) -> Unit)? = null
 
+    /** Ghi vào "Nhật ký lỗi" trong app. */
+    var onLog: ((String) -> Unit)? = null
+    fun log(s: String) = main.post { onLog?.invoke(s) }
+
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Context
     private val am by lazy { app.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -39,6 +43,8 @@ object AudioFocus {
     private val listener = object : AudioManager.OnAudioFocusChangeListener {
         override fun onAudioFocusChange(change: Int) {
             Log.i(TAG, "change=$change")
+            log("Âm thanh hệ thống: ${if (change > 0) "trả lại" else "nơi khác chiếm"} ($change) · mode ${am.mode}" +
+                " · âm lượng ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}${if (am.isStreamMute(AudioManager.STREAM_MUSIC)) " · TẮT TIẾNG" else ""}")
             when (change) {
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     lost = false

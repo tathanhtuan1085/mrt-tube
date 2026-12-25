@@ -194,7 +194,13 @@ const backgroundJs = r'''
     try {
       window.flutter_inappwebview.callHandler('state', {
         playing: !v.paused, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0,
-        ended: !!v.ended && !ad, ad: !!ad,
+        ended: !!v.ended && !ad, ad: !!ad, rs: v.readyState, ns: v.networkState,
+        buf: (function () { // số giây đã tải sẵn phía trước
+          for (var i = 0; i < v.buffered.length; i++)
+            if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) >= v.currentTime)
+              return Math.round(v.buffered.end(i) - v.currentTime);
+          return 0;
+        })(),
         wt: window.__mrtWaiting || 0, st: window.__mrtStall || 0, cut: window.__mrtCut || 0,
         dr: (v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : -1),
         eq: window.__mrtEqState ? window.__mrtEqState() : '',

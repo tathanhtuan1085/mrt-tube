@@ -2,15 +2,20 @@ package com.adfree.adfree_tube
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.app.UiModeManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
 import android.os.Bundle
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -22,6 +27,7 @@ class MainActivity : AudioServiceActivity() {
     private lateinit var channel: MethodChannel
     private var pending: MethodChannel.Result? = null
     private var recognizer: SpeechRecognizer? = null
+    private var recognizerFailed = false
     private val voiceRequest = 4711
     private val micPermission = 4712
 
@@ -33,6 +39,17 @@ class MainActivity : AudioServiceActivity() {
         }
         val focus = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mrt/focus")
         AudioFocus.onCall = { focus.invokeMethod("call", it) }
+        AudioFocus.onLog = { focus.invokeMethod("log", it) }
+        focus.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "screenOn" -> result.success(getSystemService(PowerManager::class.java).isInteractive)
+                "isTv" -> result.success(
+                    packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+                        getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+                )
+                else -> result.notImplemented()
+            }
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mrt/voice")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -44,6 +61,10 @@ class MainActivity : AudioServiceActivity() {
                     } else {
                         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), micPermission)
                     }
+                }
+                "stop" -> { // ngừng thu âm, chờ câu chốt ở onResults
+                    recognizer?.stopListening()
+                    result.success(null)
                 }
                 "cancel" -> {
                     recognizer?.cancel()
@@ -77,7 +98,7 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
-    private fun reply(text: String?) {
+    private fun reply(text: List<String>?) {
         val p = pending ?: return
         pending = null
         p.success(text)
@@ -90,19 +111,23 @@ class MainActivity : AudioServiceActivity() {
         putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói tên bài hát hoặc ca sĩ")
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
         // Cho nghỉ giữa câu lâu hơn một chút, không bị cắt ngang khi ngập ngừng.
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
     }
 
-    /// Chọn câu chắc chắn nhất trong các câu nhận được (bỏ câu rỗng / chỉ là tiếng ồn).
-    private fun best(b: Bundle?): String? {
-        val list = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return null
-        val conf = b.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-        return list.indices
-            .filter { list[it].trim().length >= 2 }
-            .maxByOrNull { if (conf != null && it < conf.size && conf[it] >= 0f) conf[it] - it * 0.01f else -it.toFloat() }
-            ?.let { list[it] }
+    /// Các câu nhận được, giữ thứ tự của máy nhận dạng (câu đầu là tin nhất), bỏ câu rỗng / tiếng ồn.
+    private fun all(list: List<String>?) = list?.filter { it.trim().length >= 2 }
+
+    /// Đầu màn hình ô tô thường có bộ nhận dạng riêng, kém tiếng Việt → ưu tiên của Google nếu có.
+    private fun googleRecognizer(): ComponentName? {
+        if (recognizerFailed) return null
+        val now = Settings.Secure.getString(contentResolver, "voice_recognition_service") ?: ""
+        if (now.startsWith("com.google.")) return null // mặc định đã là Google
+        return packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+            .map { it.serviceInfo }
+            .firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
+            ?.let { ComponentName(it.packageName, it.name) }
     }
 
     /// Nhận giọng nói ngay trong app (không mở màn hình khác) → kết quả luôn quay về đúng chỗ.
@@ -118,20 +143,43 @@ class MainActivity : AudioServiceActivity() {
             return
         }
         recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+        val google = googleRecognizer()
+        var opened = false
+        var shown = false
+        val t0 = System.currentTimeMillis()
+        fun note(s: String) = AudioFocus.log("Micro +${(System.currentTimeMillis() - t0) / 100 / 10.0}s: $s")
+        note("bộ nhận dạng " + (google?.packageName ?: Settings.Secure.getString(contentResolver, "voice_recognition_service")))
+        recognizer = (if (google != null) SpeechRecognizer.createSpeechRecognizer(this, google)
+        else SpeechRecognizer.createSpeechRecognizer(this)).apply {
             setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { channel.invokeMethod("ready", null) }
-                override fun onBeginningOfSpeech() {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    opened = true
+                    note("sẵn sàng")
+                    channel.invokeMethod("ready", null)
+                }
+                override fun onBeginningOfSpeech() { note("bắt đầu nói") }
                 override fun onRmsChanged(rmsdB: Float) { channel.invokeMethod("level", rmsdB.toDouble()) }
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onError(error: Int) { reply(null) }
+                override fun onEndOfSpeech() { note("nói xong") }
+                override fun onError(error: Int) {
+                    note("lỗi $error")
+                    if (google != null && !opened && !recognizerFailed) {
+                        recognizerFailed = true // không dùng được bộ của Google → bộ mặc định của máy
+                        startListening()
+                    } else {
+                        reply(null)
+                    }
+                }
                 override fun onResults(results: Bundle?) {
-                    reply(best(results))
+                    note("chốt câu")
+                    reply(all(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)))
                 }
                 override fun onPartialResults(partial: Bundle?) {
                     val t = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!t.isNullOrBlank()) channel.invokeMethod("partial", t)
+                    if (t.isNullOrBlank()) return
+                    if (!shown) note("chữ đầu tiên")
+                    shown = true
+                    channel.invokeMethod("partial", t)
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
@@ -154,7 +202,12 @@ class MainActivity : AudioServiceActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != voiceRequest) return
-        reply(if (resultCode == RESULT_OK) data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() else null)
+        reply(if (resultCode == RESULT_OK) all(data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)) else null)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AudioFocus.log("Android đòi bộ nhớ: mức $level")
     }
 
     override fun onDestroy() {
