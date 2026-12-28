@@ -66,6 +66,10 @@ class Store {
   static bool get eqAuto => _p.getBool('eqAuto') ?? true;
   static set eqAuto(bool v) => _p.setBool('eqAuto', v);
 
+  /// Chất lượng hình trên TV: 'auto' hoặc mức tối đa (hd1080, hd720, large, medium).
+  static String get tvQuality => _p.getString('tvQuality') ?? 'auto';
+  static set tvQuality(String v) => _p.setString('tvQuality', v);
+
   /// Chỉ nghe (che hình, video 144p) cho đỡ tốn pin.
   static bool get audioOnly => _p.getBool('audioOnly') ?? false;
   static set audioOnly(bool v) => _p.setBool('audioOnly', v);
@@ -116,12 +120,8 @@ class Store {
     return l.isEmpty ? null : l;
   }
 
-  static bool groupFresh(String name) =>
-      DateTime.now().millisecondsSinceEpoch - (_p.getInt('groupAt:$name') ?? 0) < const Duration(hours: 6).inMilliseconds;
-
   static void cacheGroup(String name, List<VideoItem> l) {
     if (l.isEmpty) return;
     _saveList('group:$name', l);
-    _p.setInt('groupAt:$name', DateTime.now().millisecondsSinceEpoch);
   }
 }

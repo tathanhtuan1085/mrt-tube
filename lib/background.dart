@@ -9,6 +9,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
 
 import 'diag.dart';
+import 'tv.dart';
 
 /// Thứ đang phát (trình phát gốc hoặc WebView) đăng ký các hàm điều khiển vào đây.
 class PlaybackTarget {
@@ -46,6 +47,8 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
     var resume = false;
     const MethodChannel('mrt/focus').setMethodCallHandler((c) async {
       if (c.method == 'log') Diag.add('${c.arguments}');
+      if (c.method == 'mic') Tv.mic.add(null);
+      if (c.method == 'query') Tv.onQuery('${c.arguments}');
       final h = _instance;
       if (h == null || c.method != 'call') return;
       Diag.add(c.arguments == true ? 'Cuộc gọi: tạm dừng' : 'Hết cuộc gọi: phát tiếp');
@@ -114,7 +117,7 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
         playing ? MediaControl.pause : MediaControl.play,
         MediaControl.skipToNext,
       ],
-      systemActions: const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward, MediaAction.skipToNext},
+      systemActions: const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward, MediaAction.skipToNext, MediaAction.playFromSearch},
       androidCompactActionIndices: const [0, 1, 2],
       processingState: buffering ? AudioProcessingState.buffering : AudioProcessingState.ready,
       playing: playing,
@@ -140,6 +143,9 @@ class BgAudio extends BaseAudioHandler with SeekHandler {
   Future<void> rewind() async => _target?.seek(playbackState.value.position - const Duration(seconds: 10));
   @override
   Future<void> fastForward() async => _target?.seek(playbackState.value.position + const Duration(seconds: 10));
+  /// "Hey Google, mở … " trong lúc app đang phát → tìm bài đó trong app.
+  @override
+  Future<void> playFromSearch(String query, [Map<String, dynamic>? extras]) async => Tv.onQuery(query);
   @override
   Future<void> skipToNext() async => onNext?.call();
   @override

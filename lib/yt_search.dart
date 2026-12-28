@@ -66,13 +66,14 @@ class YtSearch {
       };
 
   /// [query] để tìm mới, hoặc [continuation] để tải trang tiếp theo.
-  Future<SearchPage> search({String? query, String? continuation}) async {
+  Future<SearchPage> search({String? query, String? continuation, bool recent = false}) async {
     final body = <String, dynamic>{'context': _context};
     if (continuation != null) {
       body['continuation'] = continuation;
     } else {
       body['query'] = query;
-      body['params'] = 'EgIQAQ%3D%3D'; // chỉ video
+      // Bộ lọc của YouTube: chỉ video; [recent] = chỉ video đăng trong tháng này.
+      body['params'] = recent ? 'EgQIBBAB' : 'EgIQAQ%3D%3D';
     }
     final res = await _http.post(Uri.parse(_url),
         headers: {

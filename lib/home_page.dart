@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'player_page.dart';
 import 'radio_page.dart';
 import 'store.dart';
+import 'tv.dart';
 import 'updater.dart';
 import 'video_card.dart';
 import 'voice.dart';
@@ -23,7 +26,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final _search = YtSearch();
   final _ctrl = TextEditingController();
   final _scroll = ScrollController();
@@ -54,14 +57,24 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_onKey);
+    _micSub = Tv.mic.stream.listen((_) => _micPressed());
+    _querySub = Tv.query.stream.listen(_fromAssistant);
+    if (Tv.pendingQuery != null) {
+      final q = Tv.pendingQuery!;
+      Tv.pendingQuery = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fromAssistant(q));
+    }
+    _typeFocus.addListener(() {
+      if (!_typeFocus.hasFocus && _typing && mounted) setState(() => _typing = false);
+    });
     _loadSuggest();
     // Mở app → kiểm tra bản mới trên GitHub (im lặng nếu không có / lỗi mạng).
     Future.delayed(const Duration(seconds: 4), () {
       if (mounted) Updater.check(context);
     });
-    for (final g in _genres) {
-      _loadGenre(g.$1, g.$2);
-    }
+    _loadGenres();
     _scroll.addListener(() {
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 600) _loadMore();
     });
@@ -69,10 +82,84 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    _micSub.cancel();
+    _querySub.cancel();
+    _typeFocus.dispose();
     _search.close();
     _ctrl.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  DateTime _genresAt = DateTime(0);
+  void _loadGenres() {
+    _genresAt = DateTime.now();
+    for (final g in _genres) {
+      _loadGenre(g.$1, g.$2);
+    }
+  }
+
+  /// App còn nằm trong bộ nhớ (TV, điện thoại) mà mở lại → cũng tải mới các nhóm.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && DateTime.now().difference(_genresAt) > const Duration(minutes: 15)) {
+      _loadGenres();
+    }
+  }
+
+  // ---- Remote TV ----
+  /// Ô tìm kiếm trên TV: chọn tới thì chưa hiện bàn phím, bấm OK mới gõ.
+  bool _typing = false;
+  final _typeFocus = FocusNode();
+
+  KeyEventResult _typeKey(FocusNode _, KeyEvent e) {
+    if (!Tv.on || e is KeyUpEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final dir = k == LogicalKeyboardKey.arrowDown
+        ? TraversalDirection.down
+        : k == LogicalKeyboardKey.arrowUp
+        ? TraversalDirection.up
+        : _typing
+        ? null
+        : k == LogicalKeyboardKey.arrowLeft
+        ? TraversalDirection.left
+        : k == LogicalKeyboardKey.arrowRight
+        ? TraversalDirection.right
+        : null;
+    if (dir != null) {
+      _typeFocus.focusInDirection(dir);
+      return KeyEventResult.handled;
+    }
+    if (!_typing && (k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter)) {
+      setState(() => _typing = true);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  late final StreamSubscription<void> _micSub;
+  late final StreamSubscription<String> _querySub;
+
+  /// Google Assistant của TV gửi từ khoá sang: đóng bài đang xem (nếu có), về trang chủ và tìm.
+  void _fromAssistant(String q) {
+    final here = ModalRoute.of(context);
+    if (!mounted || here == null) return;
+    Navigator.of(context).popUntil((r) => r == here);
+    _ctrl.text = q;
+    _submit(q);
+  }
+
+  bool _micPressed() {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true || !Voice.supported) return false;
+    _voice();
+    return true;
+  }
+
+  /// Nút kính lúp trên bàn phím / remote → tìm bằng giọng nói.
+  bool _onKey(KeyEvent e) {
+    return e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.browserSearch && _micPressed();
   }
 
   /// Gợi ý trên trang chủ: các bài liên quan tới bài nghe gần nhất.
@@ -91,14 +178,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadGenre(String name, String query) async {
-    // Hiện ngay bản đã lưu; còn mới (dưới 6 giờ) thì không tải lại.
+    // Hiện ngay bản đã lưu, rồi luôn tải mới: ưu tiên bài đăng trong tháng này.
     final cached = Store.cachedGroup(name);
-    if (cached != null) {
-      _genreItems[name] = cached;
-      if (Store.groupFresh(name)) return;
-    }
+    if (cached != null) _genreItems[name] ??= cached;
     try {
-      final page = await _search.search(query: query);
+      var page = await _search.search(query: query, recent: true);
+      if (page.items.length < 8) page = await _search.search(query: query);
       Store.cacheGroup(name, page.items);
       if (mounted && page.items.isNotEmpty) setState(() => _genreItems[name] = page.items);
     } catch (_) {
@@ -244,7 +329,13 @@ class _HomePageState extends State<HomePage> {
             icon: const Icon(Icons.home, color: Colors.redAccent, size: 30),
             onPressed: _goHome,
           ),
-          title: TextField(
+          title: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _typeKey,
+            child: TextField(
+            focusNode: _typeFocus,
+            readOnly: Tv.on && !_typing,
             controller: _ctrl,
             textInputAction: TextInputAction.search,
             onSubmitted: _submit,
@@ -253,13 +344,18 @@ class _HomePageState extends State<HomePage> {
               filled: true,
               isDense: true,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+              focusedBorder: Tv.on
+                  ? OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: const BorderSide(color: Colors.redAccent, width: 3))
+                  : null,
               prefixIcon: const Icon(Icons.search),
               suffixIcon: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [IconButton(icon: const Icon(Icons.arrow_forward), onPressed: () => _submit(_ctrl.text))],
               ),
             ),
-          ),
+          )),
           actions: [
             PopupMenuButton<PlayMode>(
               tooltip: 'Chế độ phát mặc định',
@@ -350,6 +446,7 @@ class _HomePageState extends State<HomePage> {
                       if (i >= _items.length) return const Center(child: CircularProgressIndicator());
                       return VideoCard(
                         item: _items[i],
+                        autofocus: Tv.on && i == 0, // remote: có kết quả là chọn được ngay
                         onTap: () => _open(_items[i], group: _group),
                       );
                     },

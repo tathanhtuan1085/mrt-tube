@@ -204,6 +204,8 @@ const backgroundJs = r'''
         wt: window.__mrtWaiting || 0, st: window.__mrtStall || 0, cut: window.__mrtCut || 0,
         dr: (v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : -1),
         eq: window.__mrtEqState ? window.__mrtEqState() : '',
+        cap: window.__mrtCap || '',
+        kick: window.__mrtKick || 0,
         q: window.__mrtQualityNow ? window.__mrtQualityNow() : '',
         vid: (location.href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || '',
         title: (document.title || '').replace(/ - YouTube$/, '')
@@ -279,15 +281,106 @@ const fillPlayerJs = r'''
       if (++qTry >= 3 || !mp.getPlaybackQuality || mp.getPlaybackQuality() === pick) qDone = key;
     } catch (x) {}
   }
-  window.__mrtQuality = function (q) { if (q !== qWant) { qWant = q; qAt = 0; } applyQuality(); };
+  window.__mrtQuality = function (q) { tvAuto = q === 'auto'; if (tvAuto && window.__mrtTv) q = LAD[lvl]; if (q !== qWant) { qWant = q; qAt = 0; } applyQuality(); };
   window.__mrtQualityNow = function () { try { return document.getElementById('movie_player').getPlaybackQuality(); } catch (x) { return ''; } };
+  // TV, "Tự động": để trang di động của YouTube tự chọn thì nó chỉ cho 360–480p. Ở đây lên thẳng
+  // 1080p rồi hạ từng nấc khi mạng nghẽn (đứng chờ 2 lần / phút) hoặc TV rớt khung hình liên tục.
+  // Mạng ổn lại 5 phút thì thử lên một nấc; hạ do TV yếu thì giữ luôn (__mrtCap, app nhớ cho bài sau).
+  var LAD = ['hd1080', 'hd720', 'large', 'medium'];
+  var tvAuto = !!window.__mrtTv, lvl = Math.max(0, LAD.indexOf(window.__mrtCap || ''));
+  var dv = null, dd = 0, dt = 0, bad = 0, stalls = [], inStall = false, weak = 0, calm = Date.now(), quiet = 0;
+  function step(to) {
+    lvl = to; stalls = []; bad = weak = 0; calm = Date.now();
+    quiet = Date.now() + 8000; // vừa đổi mức: YouTube tải lại, chưa tính là nghẽn
+    qWant = LAD[lvl]; qAt = 0;
+    applyQuality();
+  }
+  function watchTv() {
+    if (!tvAuto || !window.__mrtTv) return;
+    var v = document.querySelector('video'), now = Date.now();
+    if (!v || document.querySelector('.ad-showing')) return;
+    if (dv !== v) { dv = v; dd = dt = bad = 0; quiet = now + 10000; v.addEventListener('seeking', function () { quiet = Date.now() + 6000; }); }
+    if (v.paused || v.ended) { inStall = false; quiet = Math.max(quiet, now + 3000); return; }
+    var st = v.readyState < 3;
+    if (now > quiet && st && !inStall) {
+      stalls = stalls.filter(function (t) { return now - t < 60000; });
+      stalls.push(now); calm = now;
+      // Đã tải sẵn mà vẫn đứng = TV giải mã không kịp, không phải do mạng.
+      for (var i = 0; i < v.buffered.length; i++)
+        if (v.buffered.start(i) <= v.currentTime && v.buffered.end(i) > v.currentTime + 3) weak++;
+    }
+    inStall = st;
+    if (stalls.length >= 2 && lvl < LAD.length - 1) {
+      if (weak < 2) return step(lvl + 1); // do mạng
+      // Do TV: chỉ hạ tới 720p; thấp hơn nữa phải đợi thấy rớt khung hình thật (bên dưới).
+      if (lvl === 0) { window.__mrtCap = LAD[1]; return step(1); }
+      stalls = []; weak = 0;
+    }
+    var cap = Math.max(0, LAD.indexOf(window.__mrtCap || ''));
+    if (lvl > cap && now - calm > 300000) return step(lvl - 1);
+    if (!v.getVideoPlaybackQuality) return;
+    var q = v.getVideoPlaybackQuality(), d = q.droppedVideoFrames, t = q.totalVideoFrames;
+    if (t < dt || now < quiet) { dd = d; dt = t; bad = 0; return; }
+    if (t - dt < 120) return;
+    bad = (d - dd) / (t - dt) > 0.2 ? bad + 1 : 0;
+    dd = d; dt = t;
+    if (bad >= 3 && lvl < 2) { window.__mrtCap = LAD[lvl + 1]; step(lvl + 1); }
+  }
+  // TV: YouTube thỉnh thoảng kẹt lúc nạp bài (đang phát mà 15 giây không tải được gì) → nạp lại đúng
+  // chỗ đang nghe, tối đa 2 lần mỗi bài.
+  var stuck = 0, kickVid = '', kicks = 0;
+  function unstick() {
+    if (!window.__mrtTv) return;
+    var v = document.querySelector('video'), mp = document.getElementById('movie_player');
+    var vid = (location.href.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || '';
+    if (vid !== kickVid) { kickVid = vid; kicks = stuck = 0; }
+    var ok = !v || !vid || !mp || !mp.loadVideoById || v.paused || v.ended || v.readyState >= 3 ||
+      navigator.onLine === false || document.querySelector('.ad-showing');
+    for (var i = 0; !ok && i < v.buffered.length; i++)
+      if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime + 1) ok = true;
+    stuck = ok ? 0 : stuck + 1;
+    if (stuck < 15 || kicks >= 2) return;
+    stuck = 0; kicks++;
+    window.__mrtKick = (window.__mrtKick || 0) + 1;
+    qDone = ''; qAt = 0;
+    try { mp.loadVideoById(vid, v.currentTime || 0); } catch (x) {}
+  }
   var last = '';
   setInterval(function () {
     add();
+    watchTv();
+    unstick();
     var size = innerWidth + 'x' + innerHeight;
     if (size !== last) { last = size; window.dispatchEvent(new Event('resize')); }
     applyQuality();
   }, 1000);
+})();
+''';
+
+/// TV: nói thật với YouTube là máy không giải mã được [no] bằng phần cứng → nó gửi chuẩn khác.
+String tvCodecJs(List<String> no, String cap) => '''
+(function () {
+  window.__mrtTv = true;
+  window.__mrtCap = '$cap';
+  var no = [${no.map((c) => "'$c'").join(',')}];
+  if (!no.length) return;
+  function bad(t) { t = String(t || ''); return no.some(function (c) { return t.indexOf(c) >= 0; }); }
+  [window.MediaSource, window.ManagedMediaSource].forEach(function (M) {
+    if (!M || !M.isTypeSupported) return;
+    var o = M.isTypeSupported.bind(M);
+    M.isTypeSupported = function (t) { return !bad(t) && o(t); };
+  });
+  var can = HTMLMediaElement.prototype.canPlayType;
+  HTMLMediaElement.prototype.canPlayType = function (t) { return bad(t) ? '' : can.call(this, t); };
+  var mc = navigator.mediaCapabilities;
+  if (mc && mc.decodingInfo) {
+    var od = mc.decodingInfo.bind(mc);
+    mc.decodingInfo = function (c) {
+      if (c && c.video && bad(c.video.contentType))
+        return Promise.resolve({ supported: false, smooth: false, powerEfficient: false, configuration: c });
+      return od(c);
+    };
+  }
 })();
 ''';
 

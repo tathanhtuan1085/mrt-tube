@@ -12,7 +12,8 @@ class _FocusFrame extends StatefulWidget {
   final Widget Function(bool focused) builder;
   final VoidCallback onTap;
   final bool autofocus;
-  const _FocusFrame({required this.builder, required this.onTap, this.autofocus = false});
+  final FocusNode? node;
+  const _FocusFrame({required this.builder, required this.onTap, this.autofocus = false, this.node});
   @override
   State<_FocusFrame> createState() => _FocusFrameState();
 }
@@ -22,6 +23,7 @@ class _FocusFrameState extends State<_FocusFrame> {
   @override
   Widget build(BuildContext context) {
     return InkWell(
+      focusNode: widget.node,
       autofocus: widget.autofocus,
       borderRadius: BorderRadius.circular(12),
       onTap: widget.onTap,
@@ -98,7 +100,8 @@ class VideoCard extends StatelessWidget {
 class VideoTile extends StatelessWidget {
   final VideoItem item;
   final VoidCallback onTap;
-  const VideoTile({super.key, required this.item, required this.onTap});
+  final FocusNode? node;
+  const VideoTile({super.key, required this.item, required this.onTap, this.node});
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +110,7 @@ class VideoTile extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: tv ? 4 : 8, vertical: tv ? 0 : 2),
       child: _FocusFrame(
         onTap: onTap,
+        node: node,
         builder: (_) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(width: tv ? 104 : 150, child: AspectRatio(aspectRatio: 16 / 9, child: _thumb(item))),
           SizedBox(width: tv ? 8 : 10),

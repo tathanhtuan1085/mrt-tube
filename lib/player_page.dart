@@ -15,6 +15,7 @@ import 'diag.dart';
 import 'eq.dart';
 import 'store.dart';
 import 'streams.dart';
+import 'tv.dart';
 import 'video_card.dart';
 import 'voice.dart';
 import 'yt_search.dart';
@@ -132,8 +133,40 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
+  static const _qName = {
+    'highres': '4K', 'hd2160': '4K', 'hd1440': '1440p', 'hd1080': '1080p', 'hd720': '720p',
+    'large': '480p', 'medium': '360p', 'small': '240p', 'tiny': '144p',
+  };
+  String _tvQuality = Store.tvQuality;
+
+  Future<void> _qualitySheet() async {
+    final q = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(title: const Text('Chất lượng hình'), children: [
+        for (final (id, name) in const [
+          ('auto', 'Tự động (cao nhất mạng và TV chạy mượt)'),
+          ('hd1080', '1080p — nét nhất'),
+          ('hd720', '720p'),
+          ('large', '480p'),
+          ('medium', '360p — mạng yếu'),
+        ])
+          ListTile(
+            autofocus: id == _tvQuality,
+            focusColor: Colors.redAccent.withValues(alpha: 0.45), // thấy rõ dòng đang chọn
+            leading: Icon(id == _tvQuality ? Icons.radio_button_checked : Icons.radio_button_off),
+            title: Text(name),
+            onTap: () => Navigator.pop(ctx, id),
+          ),
+      ]),
+    );
+    if (q == null || !mounted) return;
+    Store.tvQuality = q;
+    setState(() => _tvQuality = q);
+  }
+
   /// Toàn màn hình: tự bật sau vài giây không thao tác; Back / phím remote / nút thu nhỏ để thoát.
-  bool _full = false;
+  /// TV: mở bài là toàn màn hình ngay như YouTube; ▼ hoặc Back để hiện danh sách.
+  bool _full = Tv.on;
   bool _immersive = false;
 
   /// Mở bài thì chờ 5 giây rồi tự phát (bấm Play / Tạm dừng trước đó thì theo người dùng).
@@ -175,6 +208,7 @@ class _PlayerPageState extends State<PlayerPage> {
     super.initState();
     BgAudio.onNext = _playNext;
     HardwareKeyboard.instance.addHandler(_onKey);
+    _micSub; // tạo sẵn (late)
     _seek.progress.addListener(_onProgress);
     Store.eqGenre = null; // bản 1.1.6–1.1.8 lưu thể loại chọn tay mãi → bỏ, về tự động
     _seek.playing.value = false; // mở bài: 5 giây sau tự phát
@@ -239,7 +273,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// Toàn màn hình dạng cửa sổ: video phủ hết vùng app nhưng vẫn giữ thanh trạng thái
   /// (giờ, ngày, pin) của máy.
-  void _setFull(bool v) {
+  void _setFull(bool v, {bool toList = false}) {
     if (!mounted || v == _full) return;
     setState(() => _full = v);
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
@@ -247,7 +281,16 @@ class _PlayerPageState extends State<PlayerPage> {
       statusBarIconBrightness: Brightness.light,
     ));
     if (!v) _poke();
+    if (Tv.on && !v) {
+      // Remote cần có chỗ đang chọn: danh sách gợi ý (▼) hoặc khung video (Back).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_full) (toList && _firstTile.context != null ? _firstTile : _videoFocus).requestFocus();
+      });
+    }
   }
+
+  final _videoFocus = FocusNode();
+  final _firstTile = FocusNode();
 
   /// Thanh tua: hiện khi chạm / bấm phím, tự ẩn sau vài giây.
   final _seek = SeekCtl();
@@ -262,13 +305,39 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
-  void _seekBy(int sec) {
+  Timer? _seekCommit;
+  int _rep = 0;
+  DateTime _repAt = DateTime(0);
+
+  /// Remote ◀ ▶: mỗi lần bấm 10 giây; giữ phím thì tua nhanh dần (bài dài), thả ra mới tải.
+  void _seekKey(int dir, {required bool repeat}) {
+    final now = DateTime.now();
+    if (!repeat) {
+      _rep = 0;
+    } else {
+      if (now.difference(_repAt) < const Duration(milliseconds: 120)) return;
+      _rep++;
+    }
+    _repAt = now;
+    final long = _seek.progress.value.$2 > const Duration(minutes: 10);
+    _seekBy(dir * (!long || _rep < 8 ? 10 : _rep < 20 ? 30 : 60), wait: true);
+  }
+
+  /// [wait]: bấm liên tiếp thì gộp lại, chỉ tua video một lần khi ngừng bấm.
+  void _seekBy(int sec, {bool wait = false}) {
     final (pos, dur) = _seek.progress.value;
+    if (wait && dur == Duration.zero) return;
     var t = pos + Duration(seconds: sec);
     if (t < Duration.zero) t = Duration.zero;
     if (dur > Duration.zero && t > dur) t = dur - const Duration(seconds: 1);
     _seek.progress.value = (t, dur);
-    _seek.seek?.call(t);
+    _seekCommit?.cancel();
+    if (wait) {
+      _seek.hold = DateTime.now().add(const Duration(milliseconds: 1500));
+      _seekCommit = Timer(const Duration(milliseconds: 400), () => _seek.seek?.call(t));
+    } else {
+      _seek.seek?.call(t);
+    }
     _showCtrl();
   }
 
@@ -290,25 +359,87 @@ class _PlayerPageState extends State<PlayerPage> {
   /// Phím remote khi trình phát giữ focus (WebView) hoặc khi đang toàn màn hình.
   bool _remoteKey(String key) {
     if (_full && (key == 'ArrowLeft' || key == 'ArrowRight')) {
-      _seekBy(key == 'ArrowLeft' ? -10 : 10);
+      _seekKey(key == 'ArrowLeft' ? -1 : 1, repeat: false);
       return true;
     } else if (_full && key == 'Enter') {
       _togglePlay();
       return true;
     } else if (_full) {
-      _setFull(false);
+      _setFull(false, toList: key == 'ArrowDown');
     } else {
       _poke();
     }
     return false;
   }
 
+  /// Các bài vừa nghe trong lần mở này (nút ⏮ trên remote).
+  final _back = <VideoItem>[];
+  void _playPrev() {
+    if (_seek.progress.value.$1 > const Duration(seconds: 5) || _back.isEmpty) {
+      _seekBy(-_seek.progress.value.$1.inSeconds);
+    } else {
+      _play(_back.removeLast(), remember: false);
+    }
+  }
+
+  static final _digits = [
+    LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4, LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8, LogicalKeyboardKey.digit9,
+  ];
+
+  /// Nút micro trên remote khi đang xem.
+  late final StreamSubscription<void> _micSub = Tv.mic.stream.listen((_) => _micPressed());
+  void _micPressed() {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true || !Voice.supported) return;
+    _setFull(false);
+    _voice();
+  }
+
+  /// Phím riêng của remote TV (dùng được cả khi toàn màn hình lẫn khi đang ở danh sách).
+  bool _mediaKey(LogicalKeyboardKey k) {
+    if (k == LogicalKeyboardKey.mediaPlay) {
+      if (!_seek.playing.value) _togglePlay();
+    } else if (k == LogicalKeyboardKey.mediaPause || k == LogicalKeyboardKey.mediaStop) {
+      if (_seek.playing.value) _togglePlay();
+    } else if (k == LogicalKeyboardKey.mediaTrackNext || k == LogicalKeyboardKey.channelUp) {
+      _playNext();
+    } else if (k == LogicalKeyboardKey.mediaTrackPrevious || k == LogicalKeyboardKey.channelDown) {
+      _playPrev();
+    } else if (k == LogicalKeyboardKey.browserSearch) {
+      _micPressed();
+    } else if (k == LogicalKeyboardKey.info) {
+      _showCtrl();
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   bool _onKey(KeyEvent e) {
-    if (e is! KeyDownEvent) return false;
-    final k = e.logicalKey;
-    if (_full && (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
-      _seekBy(k == LogicalKeyboardKey.arrowLeft ? -10 : 10); // remote: ◀ ▶ tua 10 giây
+    if (e is KeyUpEvent || !mounted) return false;
+    // Đang mở bảng chọn / hộp thoại đè lên → để phím cho bảng đó.
+    if (ModalRoute.of(context)?.isCurrent != true) return false;
+    final k = e.logicalKey, repeat = e is KeyRepeatEvent;
+    final back = k == LogicalKeyboardKey.mediaRewind || k == LogicalKeyboardKey.mediaSkipBackward;
+    final fwd = k == LogicalKeyboardKey.mediaFastForward || k == LogicalKeyboardKey.mediaSkipForward;
+    if (back || fwd || (_full && (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight))) {
+      _seekKey(back || k == LogicalKeyboardKey.arrowLeft ? -1 : 1, repeat: repeat); // ◀ ▶ ⏪ ⏩
       return true;
+    }
+    if (repeat) return false;
+    if (_mediaKey(k)) return true;
+    if (Tv.on && _full) {
+      final n = _digits.indexOf(k);
+      final dur = _seek.progress.value.$2;
+      if (n >= 0 && dur > Duration.zero) {
+        _seekBy((dur * (n / 10) - _seek.progress.value.$1).inSeconds, wait: true); // 0–9: tới 0%–90% bài
+        return true;
+      }
+      if (k == LogicalKeyboardKey.arrowUp) {
+        _showCtrl(); // ▲: hiện tên bài + thanh tua
+        return true;
+      }
     }
     if (k == LogicalKeyboardKey.mediaPlayPause ||
         (_full && (k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter))) {
@@ -324,8 +455,13 @@ class _PlayerPageState extends State<PlayerPage> {
         k == LogicalKeyboardKey.enter ||
         k == LogicalKeyboardKey.escape;
     if (_full && nav) {
-      _setFull(false); // remote TV: bấm phím bất kỳ để hiện lại danh sách
+      _setFull(false, toList: k == LogicalKeyboardKey.arrowDown); // ▼: hiện danh sách
       return true;
+    }
+    if (Tv.on && nav) {
+      // Không có gì đang được chọn → bắt đầu từ khung video.
+      final f = FocusManager.instance.primaryFocus;
+      if (f == null || f is FocusScopeNode) _videoFocus.requestFocus();
     }
     _poke();
     return false;
@@ -355,8 +491,11 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// Chuyển sang bài khác ngay trong trang (bấm gợi ý, hết bài, nút "bài tiếp").
   /// [auto] = phát ngay (hết bài / bài tiếp). Bấm chọn bài → 5 giây sau tự phát.
-  void _play(VideoItem v, {bool auto = true}) {
+  void _play(VideoItem v, {bool auto = true, bool remember = true}) {
     if (v.id == _item.id) return;
+    if (remember) _back.add(_item);
+    _seekCommit?.cancel();
+    _seek.hold = DateTime(0);
     _onProgress(force: true); // lưu chỗ đang nghe của bài cũ
     _autoPlay = auto;
     _eqPick = null; // bài mới → âm thanh tự đoán lại theo bài
@@ -372,6 +511,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _item = v;
       _related = [];
     });
+    if (Tv.on && !auto) _setFull(true); // chọn bài trong danh sách → xem toàn màn hình
     _start();
   }
 
@@ -447,6 +587,10 @@ class _PlayerPageState extends State<PlayerPage> {
     _ctrlHide?.cancel();
     _autoTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_onKey);
+    _micSub.cancel();
+    _seekCommit?.cancel();
+    _videoFocus.dispose();
+    _firstTile.dispose();
     if (_full) SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent));
     if (_immersive) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (BgAudio.onNext == _playNext) BgAudio.onNext = null;
@@ -461,7 +605,8 @@ class _PlayerPageState extends State<PlayerPage> {
     final narrow = size.width < 600;
     final wide = size.width >= 900;
     // Điện thoại quay ngang → video tự toàn màn hình (ẩn thanh trạng thái); quay dọc lại → bình thường.
-    final autoFull = size.width > size.height && size.shortestSide < 600;
+    // TV cũng chỉ cao 540 điểm nhưng không phải điện thoại.
+    final autoFull = !Tv.on && size.width > size.height && size.shortestSide < 600;
     final full = _full || autoFull;
     if (autoFull != _immersive) {
       _immersive = autoFull;
@@ -483,7 +628,8 @@ class _PlayerPageState extends State<PlayerPage> {
             autoplay: _autoPlay,
             box: _box,
             audioOnly: _audioOnly,
-            phone: size.shortestSide < 600,
+            phone: !Tv.on && size.shortestSide < 600,
+            tvQuality: _tvQuality,
           )
         : NativePlayer(
             key: ValueKey('native${_item.id}'),
@@ -502,7 +648,7 @@ class _PlayerPageState extends State<PlayerPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          if (!Tv.on) Text( // TV: tên bài đã có ở thanh trên
             _item.title.isEmpty ? 'Đang tải…' : _item.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -560,6 +706,17 @@ class _PlayerPageState extends State<PlayerPage> {
                       }
                     : null,
               ),
+              if (Tv.on && _mode == PlayMode.hd)
+                ValueListenableBuilder<String>(
+                  valueListenable: _seek.quality,
+                  builder: (_, q, _) => ActionChip(
+                    avatar: const Icon(Icons.high_quality, size: 18),
+                    label: Text(_tvQuality == 'auto'
+                        ? 'Hình: Tự động${_qName[q] == null ? '' : ' (${_qName[q]})'}'
+                        : 'Hình: ${_qName[_tvQuality]}'),
+                    onPressed: _audioOnly ? null : _qualitySheet,
+                  ),
+                ),
               FilterChip(
                 // Biểu tượng ô tô = đang ở chế độ loa xe / có sub. Chữ ngắn để vừa một hàng.
                 avatar: Icon(_car ? Icons.directions_car : Icons.equalizer, size: 18),
@@ -584,10 +741,12 @@ class _PlayerPageState extends State<PlayerPage> {
     final queue = widget.queue;
     List<Widget> relatedTiles() => [
       if (queue != null && queue.isNotEmpty) ...[
-        for (final v in queue)
+        for (final (i, v) in queue.indexed)
           v.id == _item.id
-              ? Container(color: Colors.white10, child: VideoTile(item: v, onTap: () {}))
-              : VideoTile(item: v, onTap: () => _play(v, auto: false)),
+              ? Container(
+                  color: Colors.white10,
+                  child: VideoTile(item: v, node: i == 0 ? _firstTile : null, onTap: () => Tv.on ? _setFull(true) : null))
+              : VideoTile(item: v, node: i == 0 ? _firstTile : null, onTap: () => _play(v, auto: false)),
         header('Danh sách gợi ý'),
       ],
       if (_relatedLoading && _related.isEmpty)
@@ -597,7 +756,12 @@ class _PlayerPageState extends State<PlayerPage> {
         ),
       if (!_relatedLoading && _related.isEmpty)
         const Padding(padding: EdgeInsets.all(16), child: Text('Không tải được gợi ý.')),
-      for (final v in _related) VideoTile(item: v, onTap: () => _play(v, auto: false)),
+      for (final (i, v) in _related.indexed)
+        VideoTile(
+          item: v,
+          node: i == 0 && (queue?.isEmpty ?? true) ? _firstTile : null,
+          onTap: () => _play(v, auto: false),
+        ),
     ];
 
     // Trình phát luôn ở cùng một vị trí trong cây widget (chỉ đổi kích thước) → đổi
@@ -607,7 +771,7 @@ class _PlayerPageState extends State<PlayerPage> {
         final w = box.maxWidth, h = box.maxHeight;
         final sideW = wide ? (isTvLayout(context) ? 300.0 : w >= 1300 ? 440.0 : 360.0) : 0.0;
         final pw = w - sideW;
-        final phNormal = (pw * 9 / 16).clamp(0.0, h * (wide ? 0.8 : 0.5));
+        final phNormal = (pw * 9 / 16).clamp(0.0, h * (Tv.on ? 0.66 : wide ? 0.8 : 0.5)); // TV: chừa chỗ cho hàng nút
         // HD: trang YouTube luôn to bằng cả vùng app (thu nhỏ trang làm YouTube tưởng máy xoay
         // ngang → khởi động lại trình phát liên tục, tiếng khựng). Video chỉ hiện ở khung trên,
         // danh sách / nút nằm đè phần dưới.
@@ -626,7 +790,7 @@ class _PlayerPageState extends State<PlayerPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(height: phNormal),
-                        Expanded(child: paper(SingleChildScrollView(child: info))),
+                        Expanded(child: paper(SizedBox(width: double.infinity, child: SingleChildScrollView(child: info)))),
                       ],
                     ),
                   ),
@@ -655,7 +819,8 @@ class _PlayerPageState extends State<PlayerPage> {
               top: 0,
               width: full || hdFull ? w : pw,
               height: full || hdFull ? h : phNormal,
-              child: ColoredBox(color: Colors.black, child: player),
+              // TV: trang YouTube không được giữ phím của remote.
+              child: ExcludeFocus(excluding: Tv.on, child: ColoredBox(color: Colors.black, child: player)),
             ),
             if (hdFull)
               Positioned.fill(
@@ -689,8 +854,8 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
               ),
-            // Thanh tua (chế độ HD; chế độ Gốc đã có thanh tua riêng).
-            if (_mode == PlayMode.hd)
+            // Thanh tua (chế độ HD; chế độ Gốc đã có thanh tua riêng, nhưng remote TV không bấm được).
+            if (_mode == PlayMode.hd || Tv.on)
               Positioned(
                 left: 0,
                 width: full ? w : pw,
@@ -702,7 +867,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     opacity: !full || _ctrl ? 1 : 0, // màn hình thường: luôn hiện
                     duration: const Duration(milliseconds: 300),
                     child: ExcludeFocus(
-                      excluding: full,
+                      excluding: full || Tv.on, // remote: chọn khung video, OK → toàn màn hình rồi ◀ ▶
                       child: _SeekBar(ctl: _seek, onSeekBy: _seekBy, onTouch: _showCtrl, onToggle: _togglePlay),
                     ),
                   ),
@@ -745,6 +910,63 @@ class _PlayerPageState extends State<PlayerPage> {
                               ],
                             ),
                           ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            // TV: tên bài + cách bấm remote, hiện cùng thanh tua.
+            if (Tv.on && full)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: _ctrl ? 1 : 0,
+                    duration: const Duration(milliseconds: 300),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(28, 18, 28, 28),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.black87, Colors.transparent],
+                        ),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(_item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        const Text('OK: dừng / phát     ◄ ►: tua     ▼: danh sách bài',
+                            style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            // TV, màn hình thường: chọn được khung video bằng remote, OK → toàn màn hình.
+            if (Tv.on && !full)
+              Positioned(
+                left: 0,
+                top: 0,
+                width: pw,
+                height: phNormal,
+                child: ListenableBuilder(
+                  listenable: _videoFocus,
+                  builder: (_, _) => Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      focusNode: _videoFocus,
+                      focusColor: Colors.transparent,
+                      onTap: () => _setFull(true),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                              color: _videoFocus.hasFocus ? Colors.redAccent : Colors.transparent, width: 4),
                         ),
                       ),
                     ),
@@ -795,6 +1017,13 @@ class _PlayerPageState extends State<PlayerPage> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   actions: [
+                    // TV: micro nằm trên thanh, không che danh sách bài.
+                    if (Tv.on && Voice.supported)
+                      IconButton(
+                        tooltip: 'Nói để tìm',
+                        icon: const Icon(Icons.mic, color: Colors.redAccent, size: 30),
+                        onPressed: _voice,
+                      ),
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: SegmentedButton<PlayMode>(
@@ -826,7 +1055,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   ],
                 ),
           body: SafeArea(child: body),
-          floatingActionButton: Voice.supported && !full
+          floatingActionButton: Voice.supported && !full && !Tv.on
               ? FloatingActionButton.large(
                   tooltip: 'Nói để tìm',
                   backgroundColor: Colors.red,
@@ -862,7 +1091,11 @@ class WebPlayer extends StatefulWidget {
   /// Chỉ nghe: hình 144p cho đỡ tốn pin. [phone]: điện thoại → tối đa 480p (khung nhỏ, không cần nét hơn).
   final bool audioOnly;
   final bool phone;
+
+  /// TV: 'auto' hoặc mức hình tối đa người dùng chọn.
+  final String tvQuality;
   const WebPlayer({
+    this.tvQuality = 'auto',
     this.portrait = false,
     this.audioOnly = false,
     this.phone = false,
@@ -887,7 +1120,7 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
   int _diagTick = 0;
   bool _bg = false; // tắt màn hình đã lâu
   String _qSent = '';
-  String get _quality => _bg || widget.audioOnly ? 'tiny' : widget.phone ? 'large' : 'auto';
+  String get _quality => _bg || widget.audioOnly ? 'tiny' : widget.phone ? 'large' : Tv.on ? widget.tvQuality : 'auto';
   void _sendQuality() {
     if (_qSent != _quality) Diag.add('Đặt hình: $_quality');
     _qSent = _quality;
@@ -922,6 +1155,8 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
     if (_qSent != _quality) _sendQuality();
   }
 
+  bool _shown = false; // trang đã có trình phát
+  int _kick = 0; // số lần trang tự nạp lại bài bị kẹt
   Size? _boxSent = const Size(-1, -1);
 
   void _sendBox() {
@@ -973,7 +1208,7 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final host = Platform.isAndroid ? 'm.youtube.com' : 'www.youtube.com';
-    return ColoredBox(
+    final web = ColoredBox(
       color: Colors.black,
       child: InAppWebView(
         // &t=…s: YouTube tự phát từ chỗ đang nghe dở.
@@ -984,6 +1219,8 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
           ),
         ),
         initialUserScripts: UnmodifiableListView([
+          if (Tv.on)
+            UserScript(source: tvCodecJs(Tv.noCodec, Tv.cap), injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
           if (widget.portrait)
             UserScript(source: portraitJs, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START),
           if (!widget.autoplay)
@@ -1017,6 +1254,7 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
             callback: (args) {
               final m = args.isNotEmpty && args.first is Map ? args.first as Map : const {};
               if (!mounted) return null;
+              if (!_shown) setState(() => _shown = true);
               // YouTube tự chuyển sang video khác (tự phát của YouTube) → đồng bộ lại app.
               final vid = m['vid'];
               if (vid is String && vid.length == 11 && vid != widget.videoId) {
@@ -1042,7 +1280,16 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
               final dur = Duration(milliseconds: (((m['dur'] as num?) ?? 0) * 1000).round());
               BgAudio.report(playing: m['playing'] == true, position: pos, duration: dur);
               widget.seek?.id = widget.videoId;
-              widget.seek?.progress.value = (pos, dur);
+              if (Tv.on && '${m['cap'] ?? ''}' != Tv.cap) {
+                Tv.cap = '${m['cap'] ?? ''}';
+                Diag.add('TV giải mã không kịp → tối đa ${Tv.cap}');
+              }
+              final kick = (m['kick'] as num?)?.toInt() ?? 0;
+              if (kick > _kick) Diag.add('Kẹt lúc tải → tự nạp lại bài');
+              _kick = kick;
+              widget.seek?.quality.value = '${m['q'] ?? ''}';
+              // Đang bấm tua bằng remote → chưa lấy vị trí cũ của video đè lên.
+              if (DateTime.now().isAfter(widget.seek?.hold ?? DateTime(0))) widget.seek?.progress.value = (pos, dur);
               if (dur > Duration.zero) widget.seek?.playing.value = m['playing'] == true;
               if (m['ended'] == true && !_endedFired) {
                 _endedFired = true;
@@ -1054,6 +1301,12 @@ class _WebPlayerState extends State<WebPlayer> with WidgetsBindingObserver {
         },
       ),
     );
+    if (!Tv.on) return web;
+    // TV: che trang trắng lúc đang tải (loé sáng cả màn hình lớn).
+    return Stack(fit: StackFit.expand, children: [
+      web,
+      if (!_shown) const ColoredBox(color: Colors.black),
+    ]);
   }
 }
 
@@ -1118,7 +1371,9 @@ class _NativePlayerState extends State<NativePlayer> {
         buffering: _player.state.buffering,
       );
       widget.seek?.id = widget.item.id;
-      widget.seek?.progress.value = (_player.state.position, _player.state.duration);
+      if (DateTime.now().isAfter(widget.seek?.hold ?? DateTime(0))) {
+        widget.seek?.progress.value = (_player.state.position, _player.state.duration);
+      }
       if (_player.state.duration > Duration.zero) widget.seek?.playing.value = _player.state.playing;
     }
     _player.stream.playing.listen(report);
@@ -1234,6 +1489,12 @@ class SeekCtl {
   String id = '';
   final progress = ValueNotifier<(Duration, Duration)>((Duration.zero, Duration.zero));
   final playing = ValueNotifier<bool>(true);
+
+  /// Mức hình đang phát thật (hd1080, hd720…).
+  final quality = ValueNotifier<String>('');
+
+  /// Tới lúc này thì thanh tua giữ chỗ vừa bấm, chưa theo video.
+  DateTime hold = DateTime(0);
   Future<void> Function(Duration)? seek;
   Future<void> Function()? play;
   Future<void> Function()? pause;
