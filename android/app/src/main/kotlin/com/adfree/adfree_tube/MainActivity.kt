@@ -108,7 +108,9 @@ class MainActivity : AudioServiceActivity() {
     /// Từ khoá khi Google Assistant mở app ("mở … trên MrT Tube").
     private fun searchQuery(i: Intent?): String? = when (i?.action) {
         Intent.ACTION_SEARCH, "com.google.android.gms.actions.SEARCH_ACTION", "android.media.action.MEDIA_PLAY_FROM_SEARCH" ->
-            i.getStringExtra(SearchManager.QUERY)
+            (i.getStringExtra(SearchManager.QUERY) ?: i.getStringExtra(SearchManager.USER_QUERY))
+                .also { AudioFocus.log("TV gửi từ khoá: ${i.action} → $it") }
+        Intent.ACTION_VIEW -> i.data?.takeIf { it.scheme == "mrttube" }?.lastPathSegment
         else -> null
     }
 

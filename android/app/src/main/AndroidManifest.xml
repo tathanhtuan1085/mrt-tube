@@ -48,7 +48,19 @@
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH"/>
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="mrttube" android:host="search"/>
+            </intent-filter>
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
+            <meta-data android:name="android.app.searchable" android:resource="@xml/searchable"/>
         </activity>
+        <meta-data android:name="android.app.default_searchable" android:value=".MainActivity"/>
+        <provider
+            android:name=".SearchProvider"
+            android:authorities="com.adfree.adfree_tube.search"
+            android:exported="true"/>
         <service android:name="com.ryanheise.audioservice.AudioService"
             android:foregroundServiceType="mediaPlayback"
             android:exported="true">

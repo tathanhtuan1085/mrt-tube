@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_label">MrT Tube</string>
+    <string name="search_hint">Tìm bài hát, ca sĩ</string>
+    <string name="search_about">Bài hát trên MrT Tube</string>
+</resources>

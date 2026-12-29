@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Báo cho Android TV biết app tìm được bằng giọng nói: bấm micro trên remote khi đang ở trong app thì tìm trong app. -->
+<searchable xmlns:android="http://schemas.android.com/apk/res/android"
+    android:label="@string/search_label"
+    android:hint="@string/search_hint"
+    android:searchSettingsDescription="@string/search_about"
+    android:includeInGlobalSearch="true"
+    android:queryAfterZeroResults="true"
+    android:voiceSearchMode="showVoiceSearchButton|launchRecognizer"
+    android:searchSuggestAuthority="com.adfree.adfree_tube.search"
+    android:searchSuggestPath="search"
+    android:searchSuggestSelection=" ?"
+    android:searchSuggestIntentAction="android.intent.action.VIEW"
+    android:searchSuggestThreshold="1" />
