@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'player_page.dart';
+import 'playlist_ui.dart';
 import 'radio_page.dart';
 import 'store.dart';
 import 'tv.dart';
@@ -69,6 +70,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _typeFocus.addListener(() {
       if (!_typeFocus.hasFocus && _typing && mounted) setState(() => _typing = false);
     });
+    Store.lib.changed.addListener(_libChanged);
+    Store.lib.syncQuietly();
+    _syncTimer = Timer.periodic(const Duration(minutes: 2), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) Store.lib.syncQuietly();
+    });
     _loadSuggest();
     // Mở app → kiểm tra bản mới trên GitHub (im lặng nếu không có / lỗi mạng).
     Future.delayed(const Duration(seconds: 4), () {
@@ -84,6 +90,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     HardwareKeyboard.instance.removeHandler(_onKey);
+    _syncTimer?.cancel();
+    Store.lib.changed.removeListener(_libChanged);
     _micSub.cancel();
     _querySub.cancel();
     _typeFocus.dispose();
@@ -91,6 +99,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _ctrl.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  // ---- Playlist & đồng bộ ----
+  Timer? _syncTimer;
+  void _libChanged() {
+    if (mounted) setState(() => _favs = Store.favorites);
+  }
+
+  void _openPlaylist(String id) => Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => PlaylistPage(id: id, onPlay: (v, q, name) => _open(v, queue: q, queueName: name)),
+      ));
+
+  Future<void> _newPlaylist() async {
+    final name = await askPlaylistName(context);
+    if (name != null && mounted) _openPlaylist(Store.lib.createPlaylist(name).id);
   }
 
   DateTime _genresAt = DateTime(0);
@@ -104,6 +127,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// App còn nằm trong bộ nhớ (TV, điện thoại) mà mở lại → cũng tải mới các nhóm.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) Store.lib.syncQuietly();
     if (state == AppLifecycleState.resumed && DateTime.now().difference(_genresAt) > const Duration(minutes: 15)) {
       _loadGenres();
     }
@@ -265,13 +289,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  void _open(VideoItem v, {List<VideoItem>? queue, String? group}) async {
+  void _open(VideoItem v, {List<VideoItem>? queue, String queueName = 'Yêu thích', String? group}) async {
+    final home = ModalRoute.of(context);
     final said = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) => PlayerPage(item: v, queue: queue, group: group),
+        builder: (_) => PlayerPage(item: v, queue: queue, queueName: queueName, group: group),
       ),
     );
     if (!mounted) return;
+    // Mở từ trang playlist: về hẳn trang chủ.
+    if (said != null && said.trim().isNotEmpty && home != null) Navigator.of(context).popUntil((r) => r == home);
     // Nói tìm kiếm từ trang đang phát → tìm luôn ở trang chủ.
     if (said == homeSignal) {
       _goHome(); // nút Trang chủ ở trang đang phát
@@ -550,6 +577,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
           _row(_favs, asQueue: true),
         ],
+        _section('PLAYLIST CỦA TÔI'),
+        SizedBox(
+          height: isTvLayout(context) ? 146 : 200,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            children: [
+              for (final p in Store.lib.playlists)
+                SizedBox(
+                  width: isTvLayout(context) ? 176 : 240,
+                  child: Builder(builder: (_) {
+                    final songs = Store.lib.songs(p.id);
+                    return PlaylistCard(
+                      title: p.name,
+                      sub: '${songs.length} bài',
+                      icon: Icons.playlist_play,
+                      cover: songs.firstOrNull,
+                      onTap: () => _openPlaylist(p.id),
+                    );
+                  }),
+                ),
+              SizedBox(
+                width: isTvLayout(context) ? 176 : 240,
+                child: PlaylistCard(title: 'Tạo playlist', sub: '', icon: Icons.add, onTap: _newPlaylist),
+              ),
+              // Là một ô trong hàng (không phải nút ở góc) để remote TV đi tới được.
+              SizedBox(
+                width: isTvLayout(context) ? 176 : 240,
+                child: PlaylistCard(
+                  title: 'Đồng bộ các máy',
+                  sub: Store.lib.linked ? 'Đang bật' : 'Điện thoại, xe, TV',
+                  icon: Store.lib.linked ? Icons.cloud_done_outlined : Icons.cloud_sync_outlined,
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SyncPage())),
+                ),
+              ),
+            ],
+          ),
+        ),
         if (recent.isNotEmpty && _suggest.isNotEmpty) ...[_section('Gợi ý cho bạn'), _row(_suggest)],
         _section('ĐÀI VOV  (nghe trực tiếp)'),
         SizedBox(

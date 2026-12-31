@@ -3,13 +3,24 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'library.dart';
 import 'yt_search.dart';
 
 enum PlayMode { hd, native }
 
 class Store {
   static late SharedPreferences _p;
-  static Future<void> init() async => _p = await SharedPreferences.getInstance();
+  static Future<void> init() async {
+    _p = await SharedPreferences.getInstance();
+    lib = Library(
+      read: _p.getString,
+      write: (k, v) => v == null ? _p.remove(k) : _p.setString(k, v),
+      oldFavorites: _list('favorites'),
+    );
+  }
+
+  /// Yêu thích + playlist (đồng bộ giữa các máy).
+  static late Library lib;
 
   /// hd = trình phát YouTube nhúng + chặn quảng cáo; native = trình phát gốc 360p.
   static PlayMode get mode => _p.getString('mode') == 'native' ? PlayMode.native : PlayMode.hd;
@@ -49,18 +60,11 @@ class Store {
       _p.setStringList(key, l.map((e) => jsonEncode(e.toJson())).toList());
 
   /// Danh sách yêu thích (bài mới thêm ở đầu).
-  static List<VideoItem> get favorites => _list('favorites');
-  static bool isFavorite(String id) => favorites.any((e) => e.id == id);
+  static List<VideoItem> get favorites => lib.favorites;
+  static bool isFavorite(String id) => lib.isFavorite(id);
 
   /// Thêm / bỏ yêu thích. Trả về trạng thái mới.
-  static bool toggleFavorite(VideoItem v) {
-    final l = favorites;
-    final had = l.any((e) => e.id == v.id);
-    l.removeWhere((e) => e.id == v.id);
-    if (!had) l.insert(0, v);
-    _saveList('favorites', l);
-    return !had;
-  }
+  static bool toggleFavorite(VideoItem v) => lib.toggleFavorite(v);
 
   /// Tự chỉnh âm theo thể loại (mặc định bật).
   static bool get eqAuto => _p.getBool('eqAuto') ?? true;

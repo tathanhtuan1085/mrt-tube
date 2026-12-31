@@ -13,6 +13,7 @@ import 'adblock_js.dart';
 import 'background.dart';
 import 'diag.dart';
 import 'eq.dart';
+import 'playlist_ui.dart';
 import 'store.dart';
 import 'streams.dart';
 import 'tv.dart';
@@ -25,10 +26,11 @@ class PlayerPage extends StatefulWidget {
 
   /// Danh sách phát (vd. Yêu thích): hết bài / "Bài tiếp" đi theo danh sách này thay vì gợi ý.
   final List<VideoItem>? queue;
+  final String queueName;
 
   /// Nhóm nhạc trên trang chủ đã mở bài này (giúp đoán thể loại để chỉnh âm).
   final String? group;
-  const PlayerPage({super.key, required this.item, this.queue, this.group});
+  const PlayerPage({super.key, required this.item, this.queue, this.queueName = 'Yêu thích', this.group});
   @override
   State<PlayerPage> createState() => _PlayerPageState();
 }
@@ -690,6 +692,11 @@ class _PlayerPageState extends State<PlayerPage> {
                 onSelected: _item.title.isEmpty ? null : (_) => setState(() => _fav = Store.toggleFavorite(_item)),
               ),
               ActionChip(
+                avatar: const Icon(Icons.playlist_add, size: 18),
+                label: const Text('Thêm vào playlist'),
+                onPressed: _item.title.isEmpty ? null : () => addToPlaylist(context, _item),
+              ),
+              ActionChip(
                 avatar: const Icon(Icons.skip_next, size: 18),
                 label: const Text('Bài tiếp'),
                 onPressed: _related.isEmpty && (widget.queue?.isEmpty ?? true) ? null : _playNext,
@@ -736,7 +743,7 @@ class _PlayerPageState extends State<PlayerPage> {
       child: Text(t, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
     );
     Widget relatedHeader() =>
-        header(widget.queue != null && widget.queue!.isNotEmpty ? 'Yêu thích (${widget.queue!.length} bài)' : 'Danh sách gợi ý');
+        header(widget.queue != null && widget.queue!.isNotEmpty ? '${widget.queueName} (${widget.queue!.length} bài)' : 'Danh sách gợi ý');
 
     final queue = widget.queue;
     List<Widget> relatedTiles() => [
