@@ -13,6 +13,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'diag.dart';
 import 'yt_search.dart';
 
 class Playlist {
@@ -23,7 +24,8 @@ class Playlist {
 
 class SyncError implements Exception {
   final String message;
-  const SyncError(this.message);
+  final bool network; // mất mạng: tự thử lại được
+  const SyncError(this.message, {this.network = false});
   @override
   String toString() => message;
 }
@@ -37,7 +39,7 @@ Future<Map<String, dynamic>> _supabase(String fn, Map<String, dynamic> args) asy
   final r = await http
       .post(Uri.parse('https://syrcczqirkqzskgaymsm.supabase.co/rest/v1/rpc/$fn'),
           headers: {'apikey': key, 'Content-Type': 'application/json'}, body: jsonEncode(args))
-      .timeout(const Duration(seconds: 20));
+      .timeout(const Duration(seconds: 12));
   if (r.statusCode != 200) throw SyncError('Máy chủ báo lỗi ${r.statusCode}');
   return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
 }
@@ -48,11 +50,15 @@ class Library {
   final Rpc _rpc;
   final int Function() _clock;
 
+  /// Mạng chập chờn (xe chạy, điện thoại chuyển Wi-Fi ↔ 5G): chờ bấy nhiêu giây rồi thử lại.
+  final List<int> retry;
+
   Library({
     required String? Function(String key) read,
     required void Function(String key, String? value) write,
     Rpc? rpc,
     int Function()? clock,
+    this.retry = const [1, 3],
     List<VideoItem> oldFavorites = const [],
   })  : _read = read,
         _write = write,
@@ -171,6 +177,9 @@ class Library {
   // ---- Đồng bộ ----
   String? get code => _read('syncCode');
   bool get linked => _read('syncToken') != null;
+  /// Tăng sau mỗi lần đồng bộ, được hay không → trang Đồng bộ hiện đúng tình trạng mới nhất.
+  final status = ValueNotifier<int>(0);
+  int _fails = 0;
   DateTime? lastSync;
   String? lastError;
   Timer? _later;
@@ -184,8 +193,9 @@ class Library {
       r = await _rpc(fn, args);
     } on SyncError {
       rethrow;
-    } catch (_) {
-      throw const SyncError('Không kết nối được, kiểm tra mạng rồi thử lại.');
+    } catch (e) {
+      Diag.add('Đồng bộ: $fn lỗi ${e.runtimeType} $e');
+      throw const SyncError('Máy này chưa kết nối được tới máy chủ.', network: true);
     }
     switch (r['err']) {
       case null:
@@ -263,11 +273,30 @@ class Library {
       await run;
       lastSync = DateTime.now();
       lastError = null;
+      _fails = 0;
     } catch (e) {
       lastError = '$e';
+      // Mất mạng: tự thử lại sau 15, 30, 60 giây (sau đó trang chủ vẫn thử 2 phút một lần).
+      if (e is SyncError && e.network && retry.isNotEmpty && _fails < 3) {
+        _later?.cancel();
+        _later = Timer(Duration(seconds: 15 << _fails++), syncQuietly);
+      }
       rethrow;
     } finally {
       _running = null;
+      status.value++;
+    }
+  }
+
+  /// Gửi lại cùng một thay đổi không sao cả (máy chủ so theo lúc sửa) → được phép thử lại.
+  Future<Map<String, dynamic>> _callSync(Map<String, dynamic> args) async {
+    for (var i = 0;; i++) {
+      try {
+        return await _call('mrt_sync', args);
+      } on SyncError catch (e) {
+        if (!e.network || i >= retry.length) rethrow;
+        await Future<void>.delayed(Duration(seconds: retry[i]));
+      }
     }
   }
 
@@ -277,7 +306,7 @@ class Library {
       final token = _read('syncToken');
       if (token == null) return;
       final sent = {for (final k in _dirty.take(200)) k: _rec[k]!};
-      final r = await _call('mrt_sync', {
+      final r = await _callSync({
         'p_token': token,
         'p_since': int.tryParse(_read('syncSeq') ?? '') ?? 0,
         'p_changes': [for (final e in sent.entries) {'k': e.key, 'v': e.value.v, 't': e.value.t}],

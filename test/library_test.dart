@@ -36,11 +36,12 @@ class FakeServer {
   }
 }
 
-Library device(Map<String, String> disk, {Rpc? rpc, int Function()? clock, List<VideoItem> old = const []}) => Library(
+Library device(Map<String, String> disk, {Rpc? rpc, int Function()? clock, List<int> retry = const [], List<VideoItem> old = const []}) => Library(
     read: (k) => disk[k],
     write: (k, v) => v == null ? disk.remove(k) : disk[k] = v,
     rpc: rpc,
     clock: clock,
+    retry: retry,
     oldFavorites: old);
 
 List<String> ids(List<VideoItem> l) => [for (final v in l) v.id];
@@ -110,6 +111,27 @@ void main() {
     s.during = () async => a.toggleFavorite(vid('a')); // bỏ thích đúng lúc đang gửi
     await a.sync();
     expect([a.isFavorite('a'), s.rows['f:a']!['v']], [false, null]);
+  });
+
+  test('mạng chập chờn: tự thử lại, hết lỗi thì xoá dòng báo lỗi', () async {
+    final s = FakeServer();
+    var fail = 0;
+    final a = device({}, clock: () => s.now, retry: [0, 0], rpc: (fn, x) async {
+      if (fn == 'mrt_sync' && fail-- > 0) throw const SocketException('x');
+      return s.call(fn, x);
+    });
+    await a.createCode();
+    a.toggleFavorite(vid('a'));
+    fail = 2;
+    await a.sync(); // hai lần đầu hỏng, lần ba được
+    expect(s.rows.containsKey('f:a'), true);
+    fail = 3;
+    await expectLater(a.sync(), throwsA(isA<SyncError>()));
+    expect(a.lastError, isNotNull);
+    final seen = a.status.value;
+    fail = 0;
+    await a.sync();
+    expect([a.lastError, a.status.value], [null, seen + 1]);
   });
 
   test('danh sách dài gửi nhiều đợt', () async {

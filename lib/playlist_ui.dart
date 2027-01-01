@@ -268,9 +268,9 @@ class _SyncPageState extends State<SyncPage> {
     final big = Theme.of(context).textTheme.titleMedium;
     return Scaffold(
       appBar: AppBar(title: const Text('Đồng bộ giữa các máy')),
-      body: ValueListenableBuilder<int>(
-        valueListenable: lib.changed,
-        builder: (context, _, _) => Center(
+      body: ListenableBuilder(
+        listenable: Listenable.merge([lib.changed, lib.status]),
+        builder: (context, _) => Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 620),
             child: ListView(
@@ -332,10 +332,12 @@ class _SyncPageState extends State<SyncPage> {
                   ]),
                   const SizedBox(height: 16),
                   Text(
-                    lib.lastError ??
-                        (lib.lastSync == null
-                            ? 'Chưa đồng bộ lần nào từ lúc mở app.'
-                            : 'Đồng bộ lần cuối: ${TimeOfDay.fromDateTime(lib.lastSync!).format(context)}'),
+                    [
+                      if (lib.lastError != null) '${lib.lastError} Danh sách không mất, app sẽ tự thử lại.',
+                      if (lib.lastSync != null) 'Đồng bộ lần cuối: ${TimeOfDay.fromDateTime(lib.lastSync!).format(context)}',
+                      if (lib.lastSync == null && lib.lastError == null) 'Chưa đồng bộ lần nào từ lúc mở app.',
+                      'Trên máy này: ${lib.playlists.length} playlist, ${lib.favorites.length} bài Yêu thích',
+                    ].join('\n'),
                     textAlign: TextAlign.center,
                     style: TextStyle(color: lib.lastError == null ? null : Colors.orangeAccent),
                   ),
